@@ -164,12 +164,14 @@ fn a_host_of_thirty_short_jobs_started_apart_admits_a_thirty_first() {
 }
 
 /// Asserts a new action of the target, whose own class has kept no run, is read as before: by its
-/// target class's curve, the mean of the runs of every action of the target still running at each
-/// moment: 25 GiB while the small action's runs and the big action's run together (to the 5th
-/// minute), then the big action's 48 GiB alone to the end of its runs, 80 minutes, and nothing
-/// after.
+/// target class's curve, which at each moment is the largest mean over the runs that go on: at the
+/// start the small action's runs are 2 GiB and the big action's 48 GiB, so the mean of all six
+/// (25 GiB) is below the mean of the three that go on past the 5th minute, and the new action is
+/// charged the latter, 48 GiB, from its start to the end of the big action's runs, 80 minutes, and
+/// nothing after. Catches the young job charged the mean of the runs still running, 25 GiB for its
+/// first 5 minutes, which books it less than the runs that go on will use.
 #[test]
 fn a_new_action_is_read_by_its_target_class() {
     let held = charged_new(NEW_ACTION, &[0, 400_000, BIG_ENDS_MS - 1, BIG_ENDS_MS]);
-    assert_eq!(held, [25 * GIB, 48 * GIB, 48 * GIB, 0]);
+    assert_eq!(held, [48 * GIB, 48 * GIB, 48 * GIB, 0]);
 }

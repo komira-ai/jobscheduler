@@ -2,12 +2,14 @@
 //! it: the exact sum of its jobs' step functions ([`JobCurve`]).
 //!
 //! The host's total at offset `s` (milliseconds from now) is
-//! `max(0, sum of the jobs' terms + leases + fade(s) * host)`. A job's term is
-//! `max(0, curve(s) + fade(s) * correction)`: its curve, corrected by what the live reading says of
-//! the job now, the correction fading to nothing ([`FADE_PERMILLE`]). `leases` is what the
-//! scheduler books on the host beyond its jobs, constant over `s`; `host` is the signed
-//! difference between the reading of the whole host and what its jobs and leases account for,
-//! faded the same way. Past every curve and past the fade, the total is `max(0, leases)`.
+//! `max(0, sum of the jobs' terms + leases + fade(s) * host)`. A job's term is its curve, either
+//! corrected by a signed figure that fades to nothing ([`FADE_PERMILLE`]),
+//! `max(0, curve(s) + fade(s) * correction)`, or, for a job that reports what it holds, the larger
+//! of its curve and the report at every offset before its curve ends, `max(curve(s), report)`,
+//! and nothing after ([`JobTerm::reported`]). `leases` is what the scheduler books on the host
+//! beyond its jobs, constant over `s`; `host` is the signed difference between the reading of the
+//! whole host and what its jobs and leases account for, faded. Past every curve and past the fade,
+//! the total is `max(0, leases)`.
 //!
 //! Every term is a step function, and two terms of different periods change at their own offsets:
 //! the total is held as the list of offsets at which it changes, so a maximum over any interval,
@@ -49,13 +51,17 @@ pub fn faded(correction: i64, s_ms: u64) -> i64 {
     (scaled + 999).div_euclid(1_000) as i64
 }
 
-/// One job's term of the host's total: its curve, and a correction (signed, in the curve's unit)
-/// that fades over the first 62 s. A term starts now, or at a later offset: a job held to start
-/// there, which uses nothing before it.
+/// One job's term of the host's total: its curve, a correction (signed, in the curve's unit) that
+/// fades over the first 62 s, and what the job reports it holds, which the term is never below
+/// while the curve runs. A term starts now, or at a later offset: a job held to start there, which
+/// uses nothing before it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JobTerm {
     curve: JobCurve,
     correction: i64,
+    /// What the job reports it holds now: the term is at least this at every offset before the
+    /// curve's end, and is not raised by it after (0 for a job that reports nothing).
+    report: u64,
     /// The offset, from now, at which the curve's first point begins.
     start_ms: u64,
 }
@@ -73,6 +79,7 @@ impl JobTerm {
         Self {
             curve,
             correction,
+            report: 0,
             start_ms: 0,
         }
     }
@@ -84,17 +91,23 @@ impl JobTerm {
         Self {
             curve,
             correction: 0,
+            report: 0,
             start_ms,
         }
     }
 
-    /// A job that reports `report` now: its correction is what the report is above its curve now
-    /// (below it, negative), so its term now is the report.
+    /// A job that reports holding `report` now: at every offset before its curve ends, the larger
+    /// of its curve there and the report, and nothing after. A report only raises the term: one
+    /// below the curve leaves the curve, and one above it is held, not added to a later rise of the
+    /// curve. The job is charged what it holds for as long as it is predicted to run.
     #[must_use]
     pub fn reported(curve: JobCurve, report: u64) -> Self {
-        let correction = i128::from(report) - i128::from(curve.value_at(0));
-        let held = correction.clamp(i128::from(i64::MIN), i128::from(i64::MAX));
-        Self::corrected(curve, held as i64)
+        Self {
+            curve,
+            correction: 0,
+            report,
+            start_ms: 0,
+        }
     }
 
     /// The job's curve.
@@ -110,14 +123,36 @@ impl JobTerm {
     }
 
     /// The job's term `s_ms` ahead: its curve from its start and its faded correction, never
-    /// below 0.
+    /// below 0, and never below its report before its curve ends.
     #[must_use]
     pub fn at(&self, s_ms: u64) -> u64 {
+        self.corrected_at(s_ms).max(self.report_at(s_ms))
+    }
+
+    /// The job's curve from its start and its faded correction `s_ms` ahead, never below 0: its
+    /// term without its report.
+    fn corrected_at(&self, s_ms: u64) -> u64 {
         let curve = s_ms
             .checked_sub(self.start_ms)
             .map_or(0, |since| self.curve.value_at(since));
         let held = i128::from(curve) + i128::from(faded(self.correction, s_ms));
         u64::try_from(held.max(0)).unwrap_or(u64::MAX)
+    }
+
+    /// The report `s_ms` ahead: the report while the curve runs, 0 before the term starts and from
+    /// the curve's end on.
+    fn report_at(&self, s_ms: u64) -> u64 {
+        let running = s_ms
+            .checked_sub(self.start_ms)
+            .is_some_and(|since| since < self.curve.end_ms());
+        if running { self.report } else { 0 }
+    }
+
+    /// What the job's corrections add to its curve `s_ms` ahead: its faded correction, and what its
+    /// report lifts the term above that.
+    fn correction_at(&self, s_ms: u64) -> i128 {
+        let lifted = self.at(s_ms).saturating_sub(self.corrected_at(s_ms));
+        i128::from(faded(self.correction, s_ms)) + i128::from(lifted)
     }
 }
 
@@ -145,7 +180,8 @@ pub struct Binding {
     pub total: u64,
     /// The new job's figure at the point.
     pub new_term: u64,
-    /// What the corrections add to the total there: the host's and the jobs', faded.
+    /// What the corrections add to the total there: the host's and the jobs', faded, and what the
+    /// jobs' reports lift their terms above their curves.
     pub correction: i64,
     /// The limit the total and the new figure exceed together.
     pub limit: u64,
@@ -256,15 +292,12 @@ impl HostSum {
         self.steps[self.step_at(s_ms)].1
     }
 
-    /// What the corrections add to the total `s_ms` ahead: the host's and the jobs', each faded
-    /// (the total's clamps at 0 are not part of it).
+    /// What the corrections add to the total `s_ms` ahead: the host's and the jobs', each faded, and
+    /// what the jobs' reports lift their terms above their curves (the total's clamps at 0 are not
+    /// part of it).
     #[must_use]
     pub fn correction_at(&self, s_ms: u64) -> i64 {
-        let jobs: i128 = self
-            .terms
-            .iter()
-            .map(|term| i128::from(faded(term.correction, s_ms)))
-            .sum();
+        let jobs: i128 = self.terms.iter().map(|term| term.correction_at(s_ms)).sum();
         let sum = jobs + i128::from(faded(self.host, s_ms));
         sum.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
     }

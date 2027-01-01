@@ -336,7 +336,7 @@ def _device(value: String) -> Optional[_Device]:
         if halves:
             var head = halves.value().head.copy()
             var tail = halves.value().tail.copy()
-            if head.byte_length() == 0 or tail.find("=") >= 0:
+            if head.byte_length() == 0 or tail.find("=").or_else(-1) >= 0:
                 return None
             names.append(head^)
             values.append(tail^)

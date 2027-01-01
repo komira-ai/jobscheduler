@@ -3,7 +3,9 @@
 Releases are continuous. Nobody tags, and nothing is run by hand: every push to `main` that
 changes code that ships is released as the next version and deployed, once it has built and its
 unit tests have passed, and it reaches the farm once its black-box tests have passed (`blackbox`,
-step 8a). The rest of `ci` (lint, deny, coverage, the privileged and live jobs) and the rest of the
+step 8a). The arm64 Debian package of `js-agent` is published, on the release and in the apt
+repository, only once its Linux tests have passed natively on arm64 (`beta-linux-arm64`, step 6b).
+The rest of `ci` (lint, deny, coverage, the privileged and live jobs) and the rest of the
 beta stage (macOS) run beside the release or after it and never hold it back: a failure there opens
 a `RELEASE-RED` issue (step 11) and is fixed forward.
 
@@ -14,7 +16,7 @@ a `RELEASE-RED` issue (step 11) and is fixed forward.
    run's own `github.sha`.
 2. Nothing in the release waits for `ci` or reports its result: a failing job of `ci` is that run's own
    red check. The one thing it reads of `ci` is the record of a run that has ended: `queue-run`
-   looks up the merge group's run of the pushed tree for `unit-tests` (step 3). `ci` and every other check of a pull request run on Linux x86_64 alone: macOS and arm64 are the beta stage of this release (step 6a). What macOS compiles is checked on the pull request all the same, from Linux: `ci`'s `lint` job runs clippy over the workspace's code and tests for `aarch64-apple-darwin`, the crates and features the beta stage tests (`cargo test -p xtask --test macos_clippy` holds the two lists together), so a change that breaks code under `cfg(target_os = "macos")` fails its pull request; nothing is linked and no macOS test runs there.
+   looks up the merge group's run of the pushed tree for `unit-tests` (step 3). `ci` and every other check of a pull request run on Linux x86_64 alone: macOS and arm64 are the beta stage of this release (steps 6a and 6b; a pull request that changes `linux-arm64-tests.yml` runs that file's arm64 tests, step 6b). What macOS compiles is checked on the pull request all the same, from Linux: `ci`'s `lint` job runs clippy over the workspace's code and tests for `aarch64-apple-darwin`, the crates and features the beta stage tests (`cargo test -p xtask --test macos_clippy` holds the two lists together), so a change that breaks code under `cfg(target_os = "macos")` fails its pull request; nothing is linked and no macOS test runs there.
 3. `plan` (`cargo xtask release plan`) decides at once whether to release and as which version
    (below). When there is nothing to release, the run builds, publishes and deploys nothing
    (`queue-run` and `unit-tests`, which start beside `plan`, still run).
@@ -22,8 +24,12 @@ a `RELEASE-RED` issue (step 11) and is fixed forward.
    runs with `cargo nextest run --workspace`; not its `--ignored` live steps and not doctests), and
    with them the four longest test binaries of `js-sim-cell` (`faults`, `smoke`, `replay` and
    `whole_host_prepare`, built with `--features js-sim-cell/slow-families`) that `test` leaves out,
-   under cargo-nextest, in four shards on four runners, with a Postgres service as in `ci`, each
-   building from nothing: it restores no Cargo cache (`ci`'s `test` job keeps none either, and builds the `dev`
+   under cargo-nextest, in eight shards on eight runners, with a Postgres service as in `ci`, each
+   building from nothing. The shards are dealt by time, not by count: `cargo xtask coverage-shard`
+   with the plan `.config/release-shards.toml` gives each shard some of the tests the plan names
+   (the longest, by what each held of a runner in earlier release runs), longest first to the
+   shard with the least so far, and an equal share of all the others, so that no shard gets more
+   than its part of the long simulator scenarios. Each shard's build is a full one: it restores no Cargo cache (`ci`'s `test` job keeps none either, and builds the `dev`
    profile in five shards, where this run builds the `test` profile, whose opt-level overrides
    for the simulator and the server crates `ci` does not pay for).
    It starts once `queue-run` (`cargo xtask queue-run`, a checkout and a build of xtask) has answered whether the
@@ -65,9 +71,9 @@ a `RELEASE-RED` issue (step 11) and is fixed forward.
 6. `publish` creates the GitHub release for `vX.Y.Z` as a draft (its tag name `vX.Y.Z`, its target the
    commit), uploads the archives, the Debian packages, the images, their bundles and `SHA256SUMS` to
    it, and publishes it in one call. Publishing creates the tag `vX.Y.Z` on the commit. It refuses a
-   Debian package or an image without its bundle. It leaves the macOS archives (`*-aarch64-apple-darwin.tar.gz`) out: step 6a adds them.
+   Debian package or an image without its bundle. It leaves the macOS archives (`*-aarch64-apple-darwin.tar.gz`) out: step 6a adds them; and the arm64 Debian package (`js-agent_X.Y.Z_arm64.deb` and its bundle): step 6b adds it.
 
-6a. The beta stage, the platforms other than Linux x86_64, runs after `artifacts` and beside `publish` and everything after it (nothing of the Linux files, the Debian packages, the apt repository or `gamma` waits for its tests; the control-plane deploy and hostkeeper wait for its first install alone, through `blackbox`, step 8a). On the hosted `macos-15` runners it runs five jobs, each calling a workflow that holds `contents: read` (but `beta-macos-pkg`, which also grants `id-token: write` for its called workflow's call of `macos-farm.yml`, below): `beta-macos` (`beta.yml`: the workspace's tests on Apple silicon, all but the Linux-only crates js-contain, js-host-step and js-mdm, and js-mac-first-install, which the first-install job builds), `beta-macos-pkg` (`js-agent-macos-pkg.yml`, called with `secrets: inherit`, the one beta call given secrets, since a called workflow reads every secret it is not passed as empty: the installer package of the agent: `build` builds `js-agent` and an unsigned package in a job that names no secret (on a hosted runner, or, when `MACOS_ON_FARM` is `true` or a manual run sets `farm`, `build` and `build-update` are skipped and the call job `farm` has a Mac of the build farm build both, [mac-farm.md](mac-farm.md)); `sign-code`, in the environment `pkg-signing`, signs `js-agent` with the Developer ID Application identity (a hardened runtime, a secure timestamp, a fixed identifier) and fails, naming the secret, when a secret is not set; `package` makes the package of the signed program after `cargo xtask release check-code-signature` read it back, in a job that names no secret; and `sign` signs the package with the installer certificate, in the same environment, and skips with a notice when the installer certificate's secrets are not set; `pkg-upload` uploads the signed package once this job and `publish` passed, so that the deploy (step 10) gives it to the Macs, and uploads nothing when the package job failed, see "macOS" below), `beta-macos-first-install` (`js-agent-macos-first-install.yml`, after `beta-macos-pkg`, called with no secret: the first install of that unsigned package on the runner, the way hostkeeper does it, through hostkeeper's own installer and step runner, then the update hook's prepare, cutover, verify and cleanup as root with launchd loading the jobs, then a config package rolled over the installed agent (the config hook) and an update of the agent to a second package, the next patch version, which `js-agent-macos-pkg.yml`'s `build-update` job builds beside the first with the same local action and uploads as its own artifact for a day (no job signs it and no release takes it), by the ignored test `mac_first_install` of js-mac-first-install (a test-only crate); the lease server runs in the test process, the host certificate is minted by a test CA and the signature answer is the test's; it is one of the black-box tests `blackbox` needs (step 8a), and a manual run of `js-agent-macos-pkg.yml` on a branch runs it too), `beta-macos-probe` (`macos-probe.yml`: what the native runtime relies on, probed on the runner) and `beta-macos-isolation` (`js-agent-native-isolation.yml`: the two-run isolation test of the Mac slot accounts, as root, on a hosted Mac of its own, through `cargo xtask mac-root-tests --only native_isolation`; its failure makes the run red and `release-red` reports it, but nothing waits for it yet, see the workflow's header). When the first four and `publish` succeeded, `promote-macos` (`contents: write` alone, no repository code) adds the macOS archives to the published release; an archive the release already has must equal this run's byte for byte and is kept. `SHA256SUMS` lists them from the start, so until they are added `sha256sum -c --ignore-missing SHA256SUMS` is the check. A beta job that `promote-macos` needs (all but `beta-macos-isolation`) that fails leaves the release without the macOS archives and the run red, and `release-red` opens or comments on the RELEASE-RED issue; the release has been deployed already. Fix forward, or re-run the failed jobs and `promote-macos` adds them. Following the owner's rule, a pull request runs none of this (`cargo test -p xtask --test pr_linux_only`): a pull request that changes `release.yml` runs `plan` as a dry run on Linux x86_64 and builds nothing, since `artifacts.yml` names the arm64 and macOS runners. 
+6a. The beta stage, the platforms other than Linux x86_64, runs its macOS jobs after `artifacts` and beside `publish` and everything after it (nothing of the Linux files, the Debian packages, the apt repository or `gamma` waits for its tests; the control-plane deploy and hostkeeper wait for its first install alone, through `blackbox`, step 8a). On the hosted `macos-15` runners it runs five jobs, each calling a workflow that holds `contents: read` (but `beta-macos-pkg`, which also grants `id-token: write` for its called workflow's call of `macos-farm.yml`, below): `beta-macos` (`beta.yml`: the workspace's tests on Apple silicon, all but the Linux-only crates js-contain, js-host-step and js-mdm, and js-mac-first-install, which the first-install job builds), `beta-macos-pkg` (`js-agent-macos-pkg.yml`, called with `secrets: inherit`, the one beta call given secrets, since a called workflow reads every secret it is not passed as empty: the installer package of the agent: `build` builds `js-agent` and an unsigned package in a job that names no secret (on a hosted runner, or, when `MACOS_ON_FARM` is `true` or a manual run sets `farm`, `build` and `build-update` are skipped and the call job `farm` has a Mac of the build farm build both, [mac-farm.md](mac-farm.md)); `sign-code`, in the environment `pkg-signing`, signs `js-agent` with the Developer ID Application identity (a hardened runtime, a secure timestamp, a fixed identifier) and fails, naming the secret, when a secret is not set; `package` makes the package of the signed program after `cargo xtask release check-code-signature` read it back, in a job that names no secret; and `sign` signs the package with the installer certificate, in the same environment, and skips with a notice when the installer certificate's secrets are not set; `pkg-upload` uploads the signed package once this job and `publish` passed, so that the deploy (step 10) gives it to the Macs, and uploads nothing when the package job failed, see "macOS" below), `beta-macos-first-install` (`js-agent-macos-first-install.yml`, after `beta-macos-pkg`, called with no secret: the first install of that unsigned package on the runner, the way hostkeeper does it, through hostkeeper's own installer and step runner, then the update hook's prepare, cutover, verify and cleanup as root with launchd loading the jobs, then a config package rolled over the installed agent (the config hook) and an update of the agent to a second package, the next patch version, which `js-agent-macos-pkg.yml`'s `build-update` job builds beside the first with the same local action and uploads as its own artifact for a day (no job signs it and no release takes it), by the ignored test `mac_first_install` of js-mac-first-install (a test-only crate); the lease server runs in the test process, the host certificate is minted by a test CA and the signature answer is the test's; it is one of the black-box tests `blackbox` needs (step 8a), and a manual run of `js-agent-macos-pkg.yml` on a branch runs it too), `beta-macos-probe` (`macos-probe.yml`: what the native runtime relies on, probed on the runner) and `beta-macos-isolation` (`js-agent-native-isolation.yml`: the two-run isolation test of the Mac slot accounts, as root, on a hosted Mac of its own, through `cargo xtask mac-root-tests --only native_isolation`; its failure makes the run red and `release-red` reports it, but nothing waits for it yet, see the workflow's header). When the first four and `publish` succeeded, `promote-macos` (`contents: write` alone, no repository code) adds the macOS archives to the published release; an archive the release already has must equal this run's byte for byte and is kept. `SHA256SUMS` lists them from the start, so until they are added `sha256sum -c --ignore-missing SHA256SUMS` is the check. A beta job that `promote-macos` needs (all but `beta-macos-isolation`) that fails leaves the release without the macOS archives and the run red, and `release-red` opens or comments on the RELEASE-RED issue; the release has been deployed already. Fix forward, or re-run the failed jobs and `promote-macos` adds them. Following the owner's rule, a pull request runs none of this (`cargo test -p xtask --test pr_linux_only`): a pull request that changes `release.yml` runs `plan` as a dry run on Linux x86_64 and builds nothing, since `artifacts.yml` names the arm64 and macOS runners. 
 The tag is made last, by that one call, so a run that fails earlier leaves no tag and no public
 release: at worst a draft, which only people who can write to the repository see. Re-run the failed
 jobs from the run's page (below): the run continues the draft of the version, adds the files it
@@ -112,6 +118,28 @@ A gap to know: a run superseded by a newer one is made up by the newer release, 
 change. If that newer run then fails at `publish` or later, nothing releases either change until the
 next push that ships code. Nothing runs on a timer.
 
+6b. `beta-linux-arm64` (`linux-arm64-tests.yml`, `contents: read`) runs the Linux tests of the crates
+   of the arm64 Debian package on GitHub's hosted arm64 runner (`ubuntu-24.04-arm`), natively, after
+   `plan` and beside the build and the unit tests: `cargo test` of every crate of this workspace in
+   `js-agent`'s normal and build dependencies for `aarch64-unknown-linux-musl` (the one program the
+   package holds), and of `js-lease-server` and `js-registry`, which the agent's tests start it
+   against, with a Postgres service container as in the unit tests. `cargo test -p xtask --test
+   release_workflow` derives that list with `cargo metadata --locked` and refuses a run line that leaves a crate
+   out. The `#[ignore]`d tests (root and a prepared host: crun, XFS quotas, FUSE, KVM, podman, the
+   egress namespaces; the S3-compatible store; macOS) do not run there, as they do not in the unit
+   tests. When it and `publish` passed, `promote-arm64` (`contents: write` alone, no checkout) runs
+   `xtask release promote` (built by `deploy-tool`, without write credentials) to add the arm64
+   package and its bundle to the published release: it checks them against SHA256SUMS, uploads
+   what the release lacks, and refuses a package the release already has with other bytes. The apt repository's first job,
+   `testing-apt-read`, needs it as well, so a failing arm64 test puts the arm64 package neither on
+   the release nor in the apt repository. The apt index carries both architectures in one signed
+   write, so the amd64 package waits for it there too, and with it `check-apt`, `blackbox`, the
+   control-plane deploy and `desired`: the farm is told nothing. The other files of the release,
+   `gamma` and `pkg-upload` do not wait for it. Until it is added, `SHA256SUMS` lists the arm64
+   package, so `sha256sum -c --ignore-missing SHA256SUMS` is the check. A pull request that changes
+   `linux-arm64-tests.yml` runs it too (the one pull request job not on Linux x86_64, `cargo test -p
+   xtask --test pr_linux_only`), so a change to its list or its steps is seen to pass on arm64
+   before it merges.
 7. The apt jobs (off until their settings exist, below) publish the two Debian packages into the
    suite `testing` of the apt repository at `https://packages.komira.ai/apt`; `check-apt` installs
    `js-agent` from that suite in a clean Ubuntu container on an amd64 and an arm64 runner; only when
@@ -121,18 +149,23 @@ next push that ships code. Nothing runs on a timer.
    service `js-server` on the update coordinator and waits for it to converge.
 8a. `blackbox`, the gate before the farm: the black-box tests of the release, the published bytes
    started and driven from outside, after `publish`. They are one Buck2 target, `//:blackbox` (a
-   `test_suite` in the root `BUCK` file whose `tests` are every `blackbox_test` of the repository:
-   the update hook's prepare, the install smoke, the released agent, the update hook, and the
-   released server's placement, restart and queue, below),
+   `test_suite` in the root `BUCK` file whose `tests` are every `blackbox_test` of the repository
+   but those held out while the released server fails them: the update hook's prepare, the
+   install smoke, the released agent, the update hook, and the released server's placement, restart
+   and queue, below; its recorded-load test is held out, in `BLACKBOX_HELD_TESTS` and the suite
+   `//:blackbox_held` that runs it by name, until komira-ai/jobscheduler#1591 is fixed),
    named in `release.yml` alone: `blackbox` calls `farm.yml`, whose last step runs `buck2 test` of
    that target on the build farm in place of `buck2 build //:ci`, with `local: 0`
    ([farm.md](farm.md)), on the release's own js-agent package: `blackbox-package` reads its
    address, SHA-256 and size from the files `publish` uploaded (`cargo xtask release
    blackbox-package`, the package held to `SHA256SUMS`), and the step passes them as
    `-c blackbox.js_agent_url=... -c blackbox.js_agent_sha256=... -c blackbox.js_agent_size=...`,
-   which each test of the agent runs on in place of the package it pins (the server's tests run on
-   the server release they pin: the `js_agent` values change no other package). A test that fails
-   fails the step.
+   which each test of the agent runs on in place of the package it pins, and, the same way, the
+   release's own js-lease-server tarball as `-c blackbox.js_lease_server_url=...
+   -c blackbox.js_lease_server_sha256=... -c blackbox.js_lease_server_size=...`, which each test of
+   the server in the suite (its restart and queue) runs on in place of the server release it pins
+   (`blackbox-package` holds the tarball to `SHA256SUMS` too, and gives all six values or none).
+   A test that fails fails the step.
    `cp-deploy-digest` (step 9) and `desired` (step 10) need it to pass, so a red black-box test
    tells the farm nothing, `release-red` (step 11) reports it, and the next fix is the next
    release. The black-box tests that are jobs of the release are the two others `blackbox` needs,
@@ -323,7 +356,7 @@ control and its files back:
 | `/usr/lib/systemd/system/js-agent-crun.service` | 0644 | `packaging/js-agent/deb/js-agent-crun.service`, the agent run with crun |
 | `/usr/lib/systemd/system/js-agent-crun-gpu.service` | 0644 | `packaging/js-agent/deb/js-agent-crun-gpu.service`, the oneshot that writes the GPU drop-in |
 | `/usr/lib/systemd/system/js-agent-crun-scratch.service` | 0644 | `packaging/js-agent/deb/js-agent-crun-scratch.service`, the oneshot that makes and mounts the scratch filesystem, or takes the one there |
-| `/usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf` | 0644 | `packaging/js-agent/deb/jobscheduler-slice.conf`, the memory settings of the unit's slice: `MemoryMax=85%` on the jobs together and `MemoryMin=512M` for the agent |
+| `/usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf` | 0644 | `packaging/js-agent/deb/jobscheduler-slice.conf`, the memory setting of the unit's slice: `MemoryMin=512M` for the agent, and no memory limit on the jobs |
 | `/usr/lib/tmpfiles.d/js-agent-crun.conf` | 0644 | `packaging/js-agent/deb/tmpfiles.conf`, the directories of the unit, the package's one tmpfiles.d file |
 | `/usr/lib/sysusers.d/js-agent.conf` | 0644 | `packaging/js-agent/deb/sysusers.conf`, the job user `jsjob` of the unit and the VM user `jsvm` |
 | `/usr/lib/systemd/system/js-agent.service` | 0644 | `packaging/js-agent/js-agent.service`, the agent run through Docker or Podman on a host without hostkeeper |
@@ -342,7 +375,10 @@ The package is `js-agent`, version `X.Y.Z`, architecture `amd64` or `arm64`. Its
 one maintainer script, `postinst` (`packaging/js-agent/deb/postinst`), runs to make the job user
 from the package's sysusers file and to give it a subordinate uid and gid range where it has none
 (`packaging/js-agent/deb/README.md`), which the update hook's `prepare` of a first install also makes,
-with the same rules; nothing enables or starts its units. The release's amd64 package, made with `--vm`, also carries the VM files
+with the same rules. On `configure` on a host booted with systemd it also runs `systemctl daemon-reload`
+and then `systemctl set-property --runtime jobscheduler.slice MemoryMax=infinity`, which clears the
+`MemoryMax=85%` an older package's drop-in gave the running slice (gone at the next boot, when the
+drop-in, with no limit, applies); a call that fails is said on standard error and fails nothing. Nothing enables or starts its units. The release's amd64 package, made with `--vm`, also carries the VM files
 (the last six rows), also depends on `e2fsprogs` (`mkfs.ext4` makes each run's disks), and conflicts with and
 replaces `js-vm-payload`, the separate package it supersedes; its `postinst` checks, on `configure`, the SHA-256 of every
 store file against `/usr/share/js-agent/vm/SHA256SUMS` and fails the install naming a file that differs. After writing the package
@@ -896,34 +932,51 @@ own package.
 
 ## The black-box tests of the released server's placement
 
-`//crates/js-server-blackbox:placer` and `//crates/js-server-blackbox:restart` are `blackbox_test`s
-of the released js-lease-server: `buck2 test` runs each on the build farm, where the server's
-release tarball (pinned in `crates/js-server-blackbox/BUCK`) and a Postgres (the theseus-rs build of
+`//crates/js-server-blackbox:placer`, `//crates/js-server-blackbox:recorded` and
+`//crates/js-server-blackbox:restart` are `blackbox_test`s of the released js-lease-server: `buck2 test` runs each on the build farm, where the server's
+release tarball (the release's own in a release's `blackbox` job, and otherwise the release
+pinned in `crates/js-server-blackbox/BUCK`) and a Postgres (the theseus-rs build of
 PostgreSQL 16, pinned there too), each written again as a Debian package by the target's packer
 (`tests/bin/pack.rs`), are unpacked onto the farm's base image. The test's driver, the binary
-`js-server-blackbox-placer` or `js-server-blackbox-restart` (`tests/bin/placer.rs`,
-`tests/bin/restart.rs`, sharing `tests/bin/driver/`), runs with the root as its one argument; the
+`js-server-blackbox-placer`, `js-server-blackbox-recorded` or `js-server-blackbox-restart`
+(`tests/bin/placer.rs`, `tests/bin/recorded.rs`, `tests/bin/restart.rs`, sharing
+`tests/bin/driver/`), runs with the root as its one argument; the
 test is its exit status. A run of another release passes its tarball in place of
 the pin with `-c blackbox.js_lease_server_url=... -c blackbox.js_lease_server_sha256=...
 -c blackbox.js_lease_server_size=...`.
 
 The driver starts the released server as a child process with the control host's command line
 (`crates/js-blackbox/farm/js-server.args`) over the Postgres, which it starts beside it, and is
-everything else the server talks to: three stand-in agents on the agent wire (hosts of 88 cores and
-256 GiB that run nothing and report, when each job's run is over, the CPU and memory its replay
-profile says it measured), and the client that submits jobs on the job service's gateway. No other
+everything else the server talks to: three stand-in agents on the agent wire (hosts that run
+nothing and report, when each job's run is over, the CPU and memory it measured), and the client
+that submits jobs on the job service's gateway. In `placer` and `restart` the hosts have 88 cores
+and 256 GiB and each job measures what its replay profile says. In `recorded` they are the three
+hosts of the farm's recorded runs, `host-1` to `host-3`, with the cores, memory and swap the file
+records (`crates/js-cpu-replay/tests/fixtures/placement.runs.gz`, the file the placement replay
+gate replays, read with its own reader); each job is one recorded run, submitted at its recorded
+time with the classes the farm's client named, and its stand-in reports, while it runs, the memory
+its recorded series held at its age and the host's load from them, and at its end its recorded CPU
+and memory series. No other
 program of this repository runs.
 
 | Test | Passes when |
 |---|---|
-| `placer` | after four classes are taught through ended runs (a heavy-tail CPU class, a bimodal memory class in chunks, a young class of ten runs, small jobs), three bursts each more than the hosts hold are placed with no placement breaking a bound when it reaches its stand-in (a heavy-tail job booked at most its class's mean, not its peaks; a bimodal job booked between its heavy runs' peak and that peak with its margin; at most four young jobs on a host; the peaks of each host's jobs within its bookable memory; the CPU its jobs are expected to use within its cores times the slack and one peak; the largest total of the server's own CPU sum of each host within its cores times the slack), every burst job ended successfully, and the server's queue was seen holding a job during each burst |
+| `placer` | after four classes are taught through ended runs (a heavy-tail CPU class, a bimodal memory class in chunks, a young class of ten runs, small jobs), three bursts each more than the hosts hold are placed with no placement breaking a bound when it reaches its stand-in (a heavy-tail job booked at most its class's mean, not its peaks; a bimodal job booked between its heavy runs' peak and that peak with its margin; at most five young jobs on a host; the peaks of each host's jobs within its bookable memory; the CPU its jobs are expected to use within its cores times the slack and one peak; the largest total of the server's own CPU sum of each host within its cores times the slack), every burst job ended successfully, and the server's queue was seen holding a job during each burst |
+| `recorded` | the farm's recorded evening burst (19:19Z to 19:36Z on its second day, when the farm's own placement held every host above its memory, two for minutes), after the last 64 runs of each of its classes, target classes and kinds ended before it are taught: its runs are submitted at their recorded times, and wherever the server starts them no host holds more than its memory for more than 30 s, or more than its memory and swap together at any second, and the server has started nine in ten of the runs the farm had started by the burst's close |
 | `restart` | with six classes of 12 runs each ended and then 10,500 more runs (more than the 10,000 newest a server before komira-ai/jobscheduler#1327 read at its start), `js_curve_classes{state="curve"}` and the booking of a probe of one of those classes are the same at the server's first readiness after a SIGTERM and a start over the same store as before it, and every job submitted across the restart ended successfully |
 
-`crates/js-server-blackbox/src/lib.rs` gives the bounds and how each follows from the profile. The
-targets are gate tests (the suite `//:blackbox`, step 8a), on the server release they pin. `restart`
-runs for 5 to 8.5 minutes on the farm, most of it the 10,500 filler runs, so `blackbox` gives each test
-of the suite 30 minutes in buck2's test runner (`-- --timeout 1800`; [farm.md](farm.md), "Time
-limits").
+`crates/js-server-blackbox/src/lib.rs` gives the bounds and how each follows from the profile.
+`placer` and `restart` are gate tests (the suite `//:blackbox`, step 8a), on the release's own
+server. `recorded` is held out while the server fails it (komira-ai/jobscheduler#1591: one pass
+places a new target's compiles, booked at their kind's short runs, together on a host, which then
+stands above its memory for about 150 s; [curve-sum.md](design/curve-sum.md), section 9):
+`buck2 test //:blackbox_held` runs it by name, and no release waits for it. `restart`
+runs for 5 to 8.5 minutes on the farm, most of it the 10,500 filler runs, and `recorded` plays
+its burst for 17 minutes in real time after its teaching, so `blackbox` gives each test of the
+suite 30 minutes in buck2's test runner (`-- --timeout 1800`; [farm.md](farm.md), "Time
+limits"); a run of `recorded` by hand needs the same flag, buck2's default of 10 minutes being
+shorter than its burst. A stand-in of `recorded` takes a stop of a job whose recorded run has not
+ended as a breach, as `placer`'s do: the recorded runs ran to their end on the farm.
 
 ## The black-box test of the update hook
 
@@ -1038,11 +1091,12 @@ runs beside the agent.
 | Test | Passes when |
 |---|---|
 | `//crates/js-blackbox:memory_reading` (4 GiB) | with each of three files bound over `/proc/meminfo` in turn while the agent runs (`crates/js-blackbox/src/meminfo.rs`: 256 GiB with 18 GiB of reclaimable slab, its twin with none, and slab larger than what is left), every heartbeat's `host_nonfile_bytes` is exactly `MemTotal - MemFree - (Buffers + Cached - Shmem) - SReclaimable`, never below 0, for the file bound (or the one before, until that reading has come), and three heartbeats carry each. An agent that counts the reclaimable slab as held fails it |
-| `//crates/js-blackbox:slice_containment` (12 GiB) | five jobs of one class, each booking 1 GiB and touching 3 GiB, run while a unit outside the slice holds 256 MiB of patterned memory (`crates/js-blackbox/src/slice.rs`): the slice's `memory.max` is below the guest's memory, no read of its `memory.current` (one each 100 ms while the jobs run) nor its `memory.peak` goes over it, its `oom_kill` grows, every OOM kill the kernel logs is at the slice's limit of a process in the slice, the agent reports a kill for the host's memory for each lease killed and the test's stop for every other job, and keeps beating, never restarted; and the unit outside ends with its every page as it wrote it, never killed or restarted. A package without the slice drop-in fails it |
+| `//crates/js-blackbox:slice_containment` (4 GiB) | on a guest given a 2 GiB swap file and zswap (on, its pool at most 10% of memory), four jobs, each booking 512 MiB and touching 1 GiB (three of every four pages random, which zswap cannot keep), run until together they hold all they touched and then on, while a unit outside the slice, with `MemoryMin=` above its block (and its slice too), holds 256 MiB of patterned memory (`crates/js-blackbox/src/slice.rs`): the slice's `memory.max` reads `max` and the agent's `actions/memory.zswap.writeback` reads 1, zswap held some of the jobs' memory and the swap file some (each read every 100 ms), the slice's `oom` and `oom_kill` do not grow and the kernel logs no OOM kill, every job ends by the test's stop, the agent keeps beating, never restarted; and the unit outside ends with its every page as it wrote it, never swapped out, killed or restarted. A package whose drop-in sets `MemoryMax=`, or whose agent turns zswap writeback off, fails it |
 
 `tests/host_contract.rs` holds the slice test's sizes to the package's drop-in and to the VM the
-BUCK file books: one job's touch fits under the limit, the five together do not, and their
-bookings do. A VM test is incompatible on a farm that books no VM (`[buildrules_re] vm_properties`
+BUCK file books: the drop-in sets no `MemoryMax=`, the four jobs together touch more than the
+guest's memory and, with the unit outside and the guest's own allowance, less than its memory and
+its swap file, and their bookings fit in its memory. A VM test is incompatible on a farm that books no VM (`[buildrules_re] vm_properties`
 unset), so the root BUCK file lists the two apart (`BLACKBOX_VM_TESTS`) and the suite `//:blackbox`
 names them only where the farm books VMs (buildrules' `vm_booking_configured()`); there they are
 the gate's tests too (step 8a). The guest image is pinned: a host boots only an image it holds, so
@@ -1142,7 +1196,8 @@ The pass conditions are the header of `crates/js-blackbox/src/downloads.rs`; its
 js-lease-server: its queue order, its backfill and its store's cost, read only through what it
 serves (the job API, the agents' wire and `/metrics`). `buck2 test` runs it on the build farm, on the
 farm's base image, with two packages unpacked onto it: the server read out of its release archive
-(pinned to a release in `crates/js-queue-blackbox/BUCK`; another release's archive is passed with
+(the release's own in a release's `blackbox` job, and otherwise pinned to a release in
+`crates/js-queue-blackbox/BUCK`; another release's archive is passed with
 `-c blackbox.js_lease_server_url=... -c blackbox.js_lease_server_sha256=...
 -c blackbox.js_lease_server_size=...`), and buildrules' pinned Postgres with its `pg_run`. Both are
 written as a build by the crate's packer (`tests/bin/pack.rs`). The driver, the binary
@@ -1162,7 +1217,7 @@ scripted fixture of the agents' wire with a certificate the driver mints, not th
 The red runs it is held to are the releases before each fix: v0.1.562 (no job classes: it refuses the
 configuration's `class`), v0.1.568 (no backfill: no small job is placed while the big one waits) and
 v0.1.487 (a thread for each Postgres statement, and none of the counters). It is one of the gate's
-tests (the suite `//:blackbox`, step 8a), on the server release it pins.
+tests (the suite `//:blackbox`, step 8a), on the release's own server.
 
 ## The smoke bundle
 
@@ -1343,10 +1398,12 @@ whose upload did not finish is deleted before it is uploaded again.
 | An apt job of `testing` failed, or all three attempts lost the race | The release is published; the suite holds this version or not | Re-run failed jobs: a re-run of a read job reads again, and a write never puts other bytes in the pool under a name it holds. A package already in the pool is accepted when its bytes are equal. |
 | `check-apt` failed | The release and `testing` hold the version; `stable` does not | Nothing is promoted, and `blackbox` is skipped, so neither `desired` nor the control-plane deploy runs: hosts and the control plane keep their version. Fix forward: the next release supersedes it in `testing`. |
 | `beta-macos-pkg`, `beta-macos-first-install` or another black-box test failed, or `blackbox` itself (a test of its suite on the build farm, or the farm) did | The release is published (and in `stable` when `check-apt` passed), but not deployed: the farm and the control plane keep their version; RELEASE-RED is open | Fix forward with a new push, or re-run the failed jobs (once the build farm answers, when it was the cause): `blackbox` runs again, and `desired` and the control-plane deploy follow when it passes. |
+| `beta-linux-arm64` failed (an arm64 test) | The release is published without the arm64 package; the apt repository is not written and nothing is deployed; RELEASE-RED is open | Fix forward with a new push. Re-running the failed jobs runs the arm64 tests again; when they pass, `promote-arm64` adds the package and the apt jobs, the gate and the deploy follow. |
 | Another beta job or `promote-macos` failed | The release is published and deployed; RELEASE-RED is open | Fix forward with a new push; its green release run closes the issue. Re-running the failed jobs adds the macOS archives when the four beta jobs `promote-macos` needs pass. |
 | A run that `turn` gave the turn failed after it, and a newer release has been published since | The failed run is older than what is deployed | Do not re-run its failed jobs: a re-run keeps its `turn`, and its `gamma` or control-plane deploy would move those back to the older version (`desired` checks and starts nothing for an older release, so hostkeeper is not moved). Fix forward. |
 | `turn` failed or timed out | Nothing published by this run | A newer push releases the change. `turn` fails on an error reading the runs or releases, or after three hours waiting for an older run's `deployed`. |
 | The run was green but `publish` and everything after it were skipped | `turn` said `go=false` | A newer run has the turn, or a newer release is published: it carries this change. Nothing to do. |
+| hostkeeper raises `failed_update` with `manifest_invalid` for the service `js-vm-payload` in a host group | Nothing of this release: no release sets `js-vm-payload`, a package retired when js-agent's amd64 package took its files. The group still lists it, at a version that was set on the coordinator outside `hostkeeper-desired.yml`, and every hostkeeper daemon refuses that version's manifest, which has no hook command and no run unit (the tests of `release::desired::manifest` hold every manifest a release sends to the daemon's rules of a manifest's fields, hook and run units). js-agent's own version is ordered to the group as before | Do not retry it: it is refused again. An operator takes `js-vm-payload` out of the group's package list (hostkeeper's `HostGroups.Put`), which drops its desired version and orders the package removed from the group's hosts, which hold none of it. |
 | An apt job of `stable` failed | `testing` holds the version, `stable` may not | Re-run failed jobs. |
 | `publish` failed before the release was published (an upload, the draft) | A draft release, no tag | Re-run failed jobs. The run finds the draft of the version, deletes a half-uploaded file, adds the files it lacks and publishes it. |
 | `main` moved after such a failure and the new push plans the same version | A draft at the older commit | Nothing to do: the new run deletes the stale draft (or one holding a file that differs), makes a new one and publishes it. |

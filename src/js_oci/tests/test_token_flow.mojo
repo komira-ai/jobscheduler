@@ -331,7 +331,7 @@ def test_credentials_are_not_sent_to_manifest_or_blob_requests() raises:
     assert_equal(requests[1], REGISTRY + " GET /token?" + _PUSH_QUERY + " [" + _BASIC + "]")
     for i in range(2, len(requests)):
         assert_true(requests[i].endswith("[Bearer tok]"), requests[i])
-        assert_false(requests[i].find("Basic") >= 0, requests[i])
+        assert_false(requests[i].find("Basic").or_else(-1) >= 0, requests[i])
 
 
 def test_credentials_follow_only_the_registrys_own_realm() raises:
@@ -387,7 +387,7 @@ def test_the_token_is_reused_and_renewed() raises:
     )
     var tokens = 0
     for line in repo.transport.requests():
-        if line.find(" GET /token?") >= 0:
+        if line.find(" GET /token?").or_else(-1) >= 0:
             tokens += 1
     assert_equal(tokens, 1, "the first token served the lookup and every upload")
 
@@ -465,18 +465,18 @@ def test_nothing_printed_or_raised_holds_the_user_the_password_or_the_header() r
     assert_equal(String(_credentials()), "Credentials(<redacted>)")
     var allow = _entry("team").with_credentials(_credentials())
     var shown = String(allow)
-    assert_true(shown.find("<redacted>") >= 0, shown)
+    assert_true(shown.find("<redacted>").or_else(-1) >= 0, shown)
     var secrets = List[String]()
     secrets.append(_USER)
     secrets.append(_PASSWORD)
     secrets.append(_BASIC)
     secrets.append("cHVsbGVyOnMzY3JldC1wYXNzLTE=")
     for secret in secrets:
-        assert_false(shown.find(secret) >= 0, secret)
+        assert_false(shown.find(secret).or_else(-1) >= 0, secret)
     var policy_shown = String(Policy(_entries(allow^)))
-    assert_true(policy_shown.find("<redacted>") >= 0, policy_shown)
+    assert_true(policy_shown.find("<redacted>").or_else(-1) >= 0, policy_shown)
     for secret in secrets:
-        assert_false(policy_shown.find(secret) >= 0, secret)
+        assert_false(policy_shown.find(secret).or_else(-1) >= 0, secret)
 
     # The realm refuses a wrong password; the error is the realm's status and holds none of it.
     var source = _Source(_bundle(1))
@@ -488,8 +488,8 @@ def test_nothing_printed_or_raised_holds_the_user_the_password_or_the_header() r
     assert_equal(String(refused), url + ": the registry answered 401")
     # The wrong password did reach the realm, so the test looks for the right thing.
     assert_equal(repo.transport.requests()[1], REGISTRY + " GET /token?" + _PUSH_QUERY + " [Basic cHVsbGVyOndyb25nLXBhc3M=]")
-    assert_false(String(refused).find("wrong-pass") >= 0)
-    assert_false(String(refused).find("cHVsbGVy") >= 0)
+    assert_false(String(refused).find("wrong-pass").or_else(-1) >= 0)
+    assert_false(String(refused).find("cHVsbGVy").or_else(-1) >= 0)
 
 
 def test_query_values_are_escaped() raises:

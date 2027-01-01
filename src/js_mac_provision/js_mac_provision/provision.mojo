@@ -41,8 +41,8 @@
 #   `renameat`).
 # =============================================================================
 
-from std.io import FileDescriptor
 from std.pathlib import Path
+from std.sys import stderr
 
 from libc.at_calls import OpenFlags, at_cwd, mkdirat, openat, renameat, unlinkat
 from libc.fd_write_all import write_all_fd
@@ -451,7 +451,7 @@ struct Provisioner(Copyable, Movable):
                     "js-mac-provision: an earlier run died while enabling pf; a pf reference may be held that no"
                     " file names, and only a reboot clears it"
                 ),
-                file=FileDescriptor(2),
+                file=stderr,
             )
             _remove_quietly(pending)
         # The readback goes first: until the load below succeeds and is read back, what `check` would compare (the

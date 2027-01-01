@@ -90,6 +90,7 @@ use crate::held_beat::Watch;
 use crate::job_start::{Unsendable, start_of};
 use crate::job_store::ServerJobs;
 use crate::per_job::BeatContext;
+use crate::store::names::{DISPATCH_ACK, DISPATCH_CLAIM};
 use crate::util::blocking;
 
 /// The code of the 409 a poll is answered when this server does not serve the poll to the
@@ -177,7 +178,8 @@ async fn acknowledge(
         return Ok(());
     }
     let (jobs, own) = (Arc::clone(jobs), host.clone());
-    let acked = blocking(move || jobs.ack_dispatch(&own, &named)).await;
+    let ack = move || jobs.ack_dispatch(&own, &named);
+    let acked = blocking(move || js_state::named(DISPATCH_ACK, ack)).await;
     acked.map(drop).map_err(|error| {
         warn!(%host, %error, "a dispatch poll's acknowledgements could not be committed");
         failed(agents)
@@ -260,13 +262,15 @@ async fn claim_round(
 ) -> Result<Vec<Dispatched>, JobStoreError> {
     let (agents, inputs) = (Arc::clone(agents), Arc::clone(inputs));
     blocking(move || {
-        let state = &agents.dispatching;
-        let claimed =
-            inputs
-                .jobs
-                .claim_dispatch(&inputs.host, state.claimer(), state.times.lease)?;
-        let context = inputs.context(agents.meter().sink());
-        handed_out(&inputs.jobs, &context, &claimed)
+        js_state::named(DISPATCH_CLAIM, || {
+            let state = &agents.dispatching;
+            let claimed =
+                inputs
+                    .jobs
+                    .claim_dispatch(&inputs.host, state.claimer(), state.times.lease)?;
+            let context = inputs.context(agents.meter().sink());
+            handed_out(&inputs.jobs, &context, &claimed)
+        })
     })
     .await
 }

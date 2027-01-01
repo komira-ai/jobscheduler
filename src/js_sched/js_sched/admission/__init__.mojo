@@ -32,7 +32,7 @@ from .config import (
     scale_up,
 )
 from .counters import Blocked, LoadCounters, Prediction, charge, fit_minutes_of
-from .guard import DEMOTED_RUNS, MAX_KEYS, Resource, RunsLeft, ShapeGuard
+from .`guard` import DEMOTED_RUNS, MAX_KEYS, Resource, RunsLeft, ShapeGuard
 from .head import LeaseEnd, Ratio, binding, start_time
 from .horizon import cpu_left, flat_memory_refusal, mem_left, new_charge, refusal
 from .ledger import LeaseCharge, WorkerLoad, clamped

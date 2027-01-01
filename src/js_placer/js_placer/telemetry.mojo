@@ -3,7 +3,8 @@
 # scheduler's admission counters, how each host is charged (`HostLoad`), how
 # the runs freed while serving did against what they booked (`RunFit`) and how
 # the checks of those runs against their classes' profiles came out
-# (`CurveChecks`). All of it is plain data.
+# (`CurveChecks`), and what the class profiles hold against their budget
+# (`ProfileMemory`). All of it is plain data.
 #
 # The port of crates/js-sched-placer/src/telemetry.rs (the whole file).
 #
@@ -258,6 +259,45 @@ struct CheckCounts(Copyable, Equatable, ImplicitlyCopyable, Movable):
         return not (self == other)
 
 
+@fieldwise_init
+struct ProfileMemory(Copyable, Equatable, Movable):
+    """What the class profiles hold against their budget
+    (`sizes_profile_bound`)."""
+
+    var held_bytes: UInt64
+    """The bytes the profiles of every class hold."""
+    var budget_bytes: Optional[UInt64]
+    """The most bytes they may hold, a share of the server's memory limit;
+    None when they are not bounded (no limit could be read)."""
+    var released: UInt64
+    """How many classes the background release let go: idle past the history
+    retention, once the profiles held more than nine tenths of the budget."""
+    var evicted: UInt64
+    """How many classes not in use were evicted at the budget, whenever their
+    last run ended."""
+    var over_budget: Bool
+    """Whether the profiles hold more than their budget: every class left is
+    in use (a job queued, placed or running names it), and none is let go."""
+    var over_budget_total: UInt64
+    """How many times the profiles went over their budget."""
+
+    def __eq__(self, other: Self) -> Bool:
+        var same_budget = Bool(self.budget_bytes) == Bool(other.budget_bytes)
+        if same_budget and self.budget_bytes:
+            same_budget = self.budget_bytes.value() == other.budget_bytes.value()
+        return (
+            self.held_bytes == other.held_bytes
+            and same_budget
+            and self.released == other.released
+            and self.evicted == other.evicted
+            and self.over_budget == other.over_budget
+            and self.over_budget_total == other.over_budget_total
+        )
+
+    def __ne__(self, other: Self) -> Bool:
+        return not (self == other)
+
+
 struct CurveChecks(Copyable, Equatable, Movable):
     """The checks of the runs freed while serving, for each resource."""
 
@@ -309,6 +349,9 @@ struct Telemetry(Copyable, Movable):
     var checks: CurveChecks
     """The checks of those runs against their classes' profiles; all zero with
     `Curves.Off`."""
+    var profiles: Optional[ProfileMemory]
+    """What the class profiles hold against their budget; None with
+    `Curves.Off`, which keeps none."""
 
     def __init__(out self):
         """Nothing read: no counts, no host."""
@@ -316,3 +359,4 @@ struct Telemetry(Copyable, Movable):
         self.hosts = OrderedMap[HostId, HostLoad]()
         self.fit = RunFit()
         self.checks = CurveChecks()
+        self.profiles = Optional[ProfileMemory]()

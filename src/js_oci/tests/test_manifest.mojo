@@ -116,7 +116,7 @@ def test_annotations_are_read_by_key() raises:
     # A value that is not a string is a manifest that is not a manifest.
     var bad = _refusal(_bundle(media.BUNDLE_ARTIFACT_TYPE, ',"annotations":{"k":1}'), Kind.bundle())
     assert_equal(bad.kind, OciErrorKind.MALFORMED)
-    assert_true(String(bad).find(" is not a manifest: ") >= 0, String(bad))
+    assert_true(String(bad).find(" is not a manifest: ").or_else(-1) >= 0, String(bad))
 
 
 def test_bytes_that_do_not_hash_to_the_pin_are_refused() raises:
@@ -189,7 +189,7 @@ def _config_of(media_type: String, digest: String) -> String:
 def _check(name: String, bytes: List[UInt8], kind: Int, text: String) raises:
     var refused = _refusal(bytes, Kind.bundle())
     assert_equal(refused.kind, kind, name + ": " + String(refused))
-    assert_true(String(refused).find(text) >= 0, name + ": " + String(refused))
+    assert_true(String(refused).find(text).or_else(-1) >= 0, name + ": " + String(refused))
 
 
 def test_a_manifest_outside_the_kinds_lists_is_refused() raises:
@@ -312,7 +312,7 @@ def test_the_bundle_kind_is_the_formats() raises:
     assert_equal(kind.limits.total_bytes, UInt64(16) << 30)
     assert_equal(kind.accept().count(", "), 2)
     assert_true(kind.accept().startswith(media.OCI_MANIFEST))
-    assert_true(kind.accept().find(media.OCI_INDEX) >= 0)
+    assert_true(kind.accept().find(media.OCI_INDEX).or_else(-1) >= 0)
     assert_true(kind.accept().endswith(media.DOCKER_LIST))
     assert_equal(media.BUNDLE_ARTIFACT_TYPE, "application/vnd.komira.js.bundle.v1")
     assert_equal(media.BUNDLE_CONFIG, "application/vnd.komira.js.bundle.config.v1+json")

@@ -14,6 +14,9 @@
 #   host reported, and `run_ended`, which ends a run with it: a test that
 #   changes the output in between calls the two itself. `run_with` is both with
 #   no change.
+# - `drop_profiles_ended_by` is the `#[cfg(test)]` `JobSizes::drop_profiles_ended_by`
+#   (sizes_profile.rs) with `Classes::bound_to_ended_after` (sizes_profile_bound.rs)
+#   written out over the public API of `Classes`, as a free function.
 # - The series of the helpers are built by `CpuSeries.new` and
 #   `MemorySeries.new`, which answer None for a series that is not well formed:
 #   a helper that is given one raises.
@@ -29,6 +32,7 @@ from js_placer.log import PlaceLog
 from js_placer.sizes import JobSizes
 from js_placer.sizes_base import ColdSize, key_of
 from js_placer.sizes_class import ClassProfile, Curves
+from js_placer.sizes_profile_bound import class_bytes
 from js_placer.testing import Tables
 from js_placer.testing_sizes import GIB, booked, needs, of_class, output, ran
 
@@ -177,3 +181,28 @@ def profile_lines(log: PlaceLog) -> List[String]:
         if lines[i].startswith(PREFIX) or lines[i].startswith(START):
             out.append(lines[i].copy())
     return out^
+
+
+def drop_profiles_ended_by(mut sizes: JobSizes, ended_ms: UInt64) raises:
+    """Drops from the profiles, as their bound drops classes, every class whose
+    last run ended at or before `ended_ms`, keeping the others; the summaries
+    the flat sizes read keep every class. The classes are bounded at the bytes
+    of those whose last run ended after `ended_ms`, and the class whose last run
+    ended latest is taken and put back, so that `put` drops the classes whose
+    last run ended by then, the earliest first, as a farm's profiles drop a class
+    idle for hours while busier classes learn. The profiles hold at least one
+    class."""
+    assert_true(Bool(sizes.profiles), "profiles are kept")
+    var keys = sizes.profiles.value().classes.keys()
+    var classes = sizes.profiles.value().classes.values()
+    var later = 0
+    for i in range(len(keys)):
+        if classes[i].last_ended_ms > ended_ms:
+            later += class_bytes(keys[i], classes[i])
+    sizes.profiles.value().classes.set_bound(later)
+    var by_end = sizes.profiles.value().classes.by_end_index()
+    assert_true(len(by_end) > 0, "a class")
+    var latest = by_end[len(by_end) - 1][1].copy()
+    var taken = sizes.profiles.value().classes.take(latest)
+    assert_true(Bool(taken), "the latest class")
+    sizes.profiles.value().classes.put(latest, taken.take())

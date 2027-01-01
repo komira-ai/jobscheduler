@@ -157,6 +157,7 @@ mod tests {
             host_ports: Vec::new(),
             layered_rootfs: false,
             vm_mounts: false,
+            vm_image: None,
             mount_providers: Vec::new(),
         };
         let none = offer_of(&shape(0, &[]), &shape(0, &[]), ExecMode::Container);

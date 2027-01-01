@@ -40,6 +40,7 @@ use tracing::{info, warn};
 use crate::agents::Agents;
 use crate::job_store::ServerJobs;
 use crate::metrics::{Meter, callback_result};
+use crate::store::names::CALLBACKS;
 use crate::util::blocking;
 
 /// How many delivery threads a server runs (design section 4: fixed in code, not a setting).
@@ -267,7 +268,9 @@ impl Deliverers {
         let gate = Arc::new(Gate::default());
         let threads = (0..threads).map(|_| {
             let (delivery, gate) = (Arc::clone(&delivery), Arc::clone(&gate));
-            thread::spawn(move || while gate.next(delivery.pass(), idle) {})
+            thread::spawn(move || {
+                js_state::named(CALLBACKS, || while gate.next(delivery.pass(), idle) {})
+            })
         });
         Deliverers {
             threads: threads.collect(),

@@ -1,8 +1,10 @@
 # js_placer
 
 The placer of jobscheduler, in Mojo (`docs/design/mojo-jobscheduler.md`, section 2.3, step J13): the port of the Rust
-crate `js-sched-placer` as main has it with komira-ai/jobscheduler#1580 (a new action is charged its target's actions
-of its kind before its kind), for the part of the crate that reads no scheduler. `js_sched` has no `Scheduler` yet, so
+crate `js-sched-placer` as main has it with komira-ai/jobscheduler#1593 (a young job's memory is booked at the runs of
+its class that go on), after komira-ai/jobscheduler#1597 (the class profiles held to a budget, never letting go a class
+a job names) and komira-ai/jobscheduler#1598 (a class with measured runs and no kept curve charged its own largest
+peak), for the part of the crate that reads no scheduler. `js_sched` has no `Scheduler` yet, so
 the engine that drives one (`engine.rs`, `place.rs`, the passes of `jobs*.rs` and `whole*.rs`, the memory and curve
 rooms of `memory_room.rs` and `curve_room.rs`, `refusals.rs`, `recorder.rs`) and the tests that place through it wait
 for the step that ports the scheduler. What is here, one module for each Rust file or part of one:
@@ -15,8 +17,11 @@ for the step that ports the scheduler. What is here, one module for each Rust fi
   `log_sized`; `sizes_observe_on`: `freed`, `placed`, `observe`, `learn_freed`; and one for each Rust file whose
   `impl JobSizes` they port);
 - the profiles of the classes: `sizes_class` (`Curves`, `ClassProfile`), `sizes_profile` (`Profiles`),
-  `sizes_profile_read`, `sizes_profile_part`, `sizes_profile_bound`, `sizes_profile_demand`, `sizes_profile_curves`
-  and `sizes_profile_ahead` (the CPU and memory a class is read ahead, `Ahead`, `CurveCache`);
+  `sizes_profile_read`, `sizes_profile_part`, `sizes_profile_bound` (the budget a server sets on the bytes they hold,
+  `ProfileBudget`, and the classes a job names, which are never let go), `sizes_budget_on` (the budget, the release and
+  the naming of the classes in use over a `JobSizes`: `set_profile_budget`, `release_profiles`, `name_in_use`,
+  `retain_in_use`, `profile_memory`), `sizes_profile_demand`, `sizes_profile_curves` and `sizes_profile_ahead` (the CPU
+  and memory a class is read ahead, `Ahead`, `CurveCache`);
 - the sizes kept in the store and the teaching of a start: `sizes_stored` (`LoadedSizes`, the row names) with
   `load_sizes` and `write_sizes`, and `sizes_teach` (`Teaching`) with `begin_teaching`, `teach` and `learn_ended`;
 - the curve settings, views and records (`curves`), the figures of the fit and the checks (`telemetry`), a curve
@@ -69,6 +74,50 @@ var jobs = runs(tables, "build", 5, "build", booked(2000, 4 * GIB), exited(0, 2 
 var learned = taught(jobs, booked(2000, 4 * GIB))
 assert_equal(size(learned, next)[0], UInt64(3000))
 assert_equal(size(learned, next)[1], 11 * 256 * MIB)
+```
+
+## The class profiles keep every class a job names, whatever their budget
+
+Sizes that keep profiles bound them by nothing until they are given a budget, a quarter of a memory limit. A budget of
+one byte evicts every class no job names (`idle`) at once, and keeps the class two queued jobs name (`kept`), over the
+budget, once. When the pass holds no queued and no live job, the jobs are let go and `kept` goes too. The background
+release lets nothing go while the profiles hold nothing.
+
+<!-- mojo-hidden from std.testing import assert_equal, assert_false, assert_true -->
+```mojo
+from js_jobs import AllocationRecord, JobRecord
+from js_placer import (
+    Curves, ProfileBudget, name_all_in_use, name_in_use, profile_memory, release_profiles, retain_in_use,
+    set_profile_budget,
+)
+from js_placer.testing import Tables, at
+from js_placer.testing_curves import burst_at, queued_of, teach
+from js_placer.testing_stored import sizes_in
+
+var tables = Tables()
+var sizes = sizes_in(Curves.On)
+assert_false(Bool(profile_memory(sizes).value().budget_bytes))
+teach(sizes, tables, "kept", 24, burst_at(20, 352, 140))
+teach(sizes, tables, "idle", 24, burst_at(20, 352, 140))
+name_in_use(sizes, queued_of(tables, "first", "kept"))
+var more = List[JobRecord]()
+more.append(queued_of(tables, "second", "kept"))
+name_all_in_use(sizes, more)
+
+set_profile_budget(sizes, ProfileBudget.of_memory_limit(4, 90))
+var memory = profile_memory(sizes).value().copy()
+assert_equal(memory.budget_bytes.value(), UInt64(1))
+assert_equal(memory.evicted, UInt64(1))
+assert_true(memory.over_budget)
+assert_equal(memory.over_budget_total, UInt64(1))
+
+retain_in_use(sizes, List[JobRecord](), List[AllocationRecord]())
+memory = profile_memory(sizes).value().copy()
+assert_equal(memory.evicted, UInt64(2))
+assert_equal(memory.held_bytes, UInt64(0))
+assert_false(memory.over_budget)
+release_profiles(sizes, at(0))
+assert_equal(profile_memory(sizes).value().released, UInt64(0))
 ```
 
 ## A host and a worker, and a lease's text

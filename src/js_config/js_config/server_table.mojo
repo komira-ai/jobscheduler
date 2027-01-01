@@ -7,8 +7,9 @@
 # (head `server.`), which visits keys in sorted byte order as Rust's
 # `toml::Table` does.
 #
-# `alert_webhook_url` is read and kept; `config_file.mojo` refuses it by name
-# where Rust builds the alert sink (alerts are js_alert's, a later step).
+# The alert keys are read as `read_alerts` reads them and kept as `AlertKeys`;
+# `config_file.mojo` still refuses `alert_webhook_url` by name, because no
+# server of this port sends the store-health or scaler alerts yet.
 #
 # Durations are `UInt64` milliseconds. `dispatch_lease_secs` stays in seconds,
 # as its key says.
@@ -102,6 +103,21 @@ value."""
 
 comptime SCHEDULER_ID_MUST = "an id is 1 to 64 letters, digits, '.', '_' or '-'"
 """What a `scheduler_id` must be."""
+
+
+@fieldwise_init
+struct AlertKeys(Copyable, Movable):
+    """The alert keys of `[server]`: where each alert the scaler raises is
+    POSTed, and the file that holds the bearer token the receiver wants, when
+    it wants one."""
+
+    var webhook_url: String
+    """`alert_webhook_url`: where each alert is POSTed."""
+    var token_file: Optional[String]
+    """`alert_webhook_token_file`, as written; none when not given."""
+    var repeat_after: UInt64
+    """`alert_repeat_after` in milliseconds: how often an alert that keeps
+    holding is sent again; one hour when not given."""
 
 
 @fieldwise_init
@@ -205,13 +221,10 @@ struct ServerKeys(Copyable, Movable):
     """`max_spend_per_month_total` in cents; not below the day's."""
     var max_spend_since_go_total: Optional[UInt64]
     """`max_spend_since_go_total` in cents, above zero, when given."""
-    var alert_webhook_url: Optional[String]
-    """`alert_webhook_url`, when given: the file loader refuses it by name
-    where the Rust server builds the alert sink, after the other checks."""
-    var alert_webhook_token_file: Optional[String]
-    """`alert_webhook_token_file`: always none here."""
-    var alert_repeat_after: UInt64
-    """`alert_repeat_after` in milliseconds; one hour."""
+    var alerts: Optional[AlertKeys]
+    """The alert keys, when `alert_webhook_url` is given: the file loader
+    refuses them by name where the Rust server builds the alert sink, after
+    the other checks."""
     var job_retention: UInt64
     """`job_retention` in milliseconds; 7 days."""
     var job_feed_retention: UInt64
@@ -253,9 +266,9 @@ def rust_float_text(value: Float64) -> String:
         if text.startswith("-"):
             return String("-inf")
         return String("inf")
-    var at = text.find("e")
+    var at = text.find("e").or_else(-1)
     if at < 0:
-        at = text.find("E")
+        at = text.find("E").or_else(-1)
     if at >= 0:
         text = _expanded(String(text[byte=0:at]), String(text[byte = at + 1 :]))
     if text.endswith(".0"):
@@ -483,6 +496,37 @@ def _read_ready_listen(mut s: Section) raises StartupError -> Optional[SocketAdd
     return addr^
 
 
+def read_alerts(mut s: Section) raises StartupError -> Optional[AlertKeys]:
+    """The alert keys of `s`, as Rust's `read_alerts` reads them: the address,
+    the token file and the repeat period in that order. The token file and the
+    repeat period mean something only with the address, and are refused
+    without it; none when no key is given."""
+    var url = s.string("alert_webhook_url")
+    var token_file = s.path("alert_webhook_token_file")
+    var repeat_after = s.duration("alert_repeat_after")
+    if not url:
+        if token_file:
+            raise s.fail(
+                "alert_webhook_token_file",
+                String("needs server.alert_webhook_url"),
+            )
+        if repeat_after:
+            raise s.fail(
+                "alert_repeat_after", String("needs server.alert_webhook_url")
+            )
+        return None
+    var every = UInt64(DEFAULT_ALERT_REPEAT_MS)
+    if repeat_after:
+        every = repeat_after.value()
+    return Optional[AlertKeys](
+        AlertKeys(
+            webhook_url=url.take(),
+            token_file=token_file^,
+            repeat_after=every,
+        )
+    )
+
+
 def read_server(var table: TomlValue) raises StartupError -> ServerKeys:
     """The `[server]` table `table`, read as Rust's `read_server` reads it:
     the removed `curve_max_wait_seconds` first, then the unknown keys, then
@@ -645,19 +689,7 @@ def read_server(var table: TomlValue) raises StartupError -> ServerKeys:
                 String("must not be below max_spend_per_day_total"),
             )
 
-    var alert_url = s.string("alert_webhook_url")
-    var alert_token_file = s.path("alert_webhook_token_file")
-    var alert_repeat = s.duration("alert_repeat_after")
-    if not alert_url:
-        if alert_token_file:
-            raise s.fail(
-                "alert_webhook_token_file",
-                String("needs server.alert_webhook_url"),
-            )
-        if alert_repeat:
-            raise s.fail(
-                "alert_repeat_after", String("needs server.alert_webhook_url")
-            )
+    var alerts = read_alerts(s)
 
     var job_retention = UInt64(DEFAULT_JOB_RETENTION_MS)
     var retention_text = s.string("job_retention")
@@ -773,9 +805,7 @@ def read_server(var table: TomlValue) raises StartupError -> ServerKeys:
         max_spend_per_day_total=max_spend_per_day_total^,
         max_spend_per_month_total=max_spend_per_month_total^,
         max_spend_since_go_total=max_spend_since_go_total^,
-        alert_webhook_url=alert_url^,
-        alert_webhook_token_file=Optional[String](),
-        alert_repeat_after=UInt64(DEFAULT_ALERT_REPEAT_MS),
+        alerts=alerts^,
         job_retention=job_retention,
         job_feed_retention=job_feed_retention,
         job_allocation_retention=job_allocation_retention,

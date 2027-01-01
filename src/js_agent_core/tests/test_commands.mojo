@@ -126,7 +126,7 @@ def test_the_runner_reports_what_a_program_printed_and_how_it_ended() raises:
     var absent = dir + "/js-agent-no-such-program"
     var said = _failure(runner, absent, List[String]())
     assert_true(said.startswith(absent + ": "), said)
-    assert_true(said.find("errno 2") >= 0, said)
+    assert_true(said.find("errno 2").or_else(-1) >= 0, said)
 
 
 def test_a_program_is_given_its_arguments_in_order() raises:
@@ -330,8 +330,8 @@ def test_a_program_that_cannot_be_started_is_a_spawn_failure_naming_it() raises:
     var missing = dir + "/js-agent-test-missing"
     var ran = runner.ran(missing, List[String](), None)
     assert_true(ran.is_spawn())
-    assert_true(ran.text.find(missing) >= 0, ran.text)
-    assert_true(ran.text.find("errno 2") >= 0, ran.text)
+    assert_true(ran.text.find(missing).or_else(-1) >= 0, ran.text)
+    assert_true(ran.text.find("errno 2").or_else(-1) >= 0, ran.text)
     assert_true(_failure(runner, missing, List[String]()).startswith(missing + ": "))
     assert_true(_failure_in(runner, missing, List[String](), List[String]()).startswith(missing + ": "))
     var broken = dir + "/broken"

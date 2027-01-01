@@ -616,7 +616,7 @@ def parse_cold_on(text: String) raises BadValue -> OsValue:
     """One value of `--cold-memory-bytes-on`, `OS=BYTES`. Refusals: `must be
     OS=BYTES, such as macos=4294967296` (no `=`), `<bytes quoted> is not a
     whole number of bytes`, and those of `cold_entry`."""
-    var at = text.find("=")
+    var at = text.find("=").or_else(-1)
     if at < 0:
         raise BadValue(String("must be OS=BYTES, such as macos=4294967296"))
     var os = String(text[byte=0:at])
@@ -631,7 +631,7 @@ def parse_cold_cpu_on(text: String) raises BadValue -> OsValue:
     """One value of `--cold-cpu-millis-on`, `OS=MILLIS`. Refusals: `must be
     OS=MILLIS, such as macos=1000` (no `=`), `<millis quoted> is not a whole
     number of millicores`, and those of `cold_cpu_entry`."""
-    var at = text.find("=")
+    var at = text.find("=").or_else(-1)
     if at < 0:
         raise BadValue(String("must be OS=MILLIS, such as macos=1000"))
     var os = String(text[byte=0:at])

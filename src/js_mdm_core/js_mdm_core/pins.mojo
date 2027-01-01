@@ -259,7 +259,7 @@ def _pin(raw: String, line: Int) raises PinsError -> Pin:
         if not ok:
             raise PinsError.line(line, "version " + debug_quote(version) + " is not dotted numbers")
     var url = _url(fields[2], line)
-    if url.path().find("/v" + version + "/") < 0:
+    if url.path().find("/v" + version + "/").or_else(-1) < 0:
         raise PinsError.line(
             line, String(url) + " does not hold /v" + version + "/: move the version and the URL together"
         )

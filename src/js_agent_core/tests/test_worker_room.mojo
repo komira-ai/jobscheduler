@@ -166,9 +166,9 @@ struct _MakeRoom(ThreadBody):
         self.fake.release_creates()
         # The count moves on the lifecycle's thread; this one looks until it has, within the
         # fake's hang guard on the machine's clock.
-        var guard = MonotonicClock()
-        var deadline = guard.now_ns() + FAKE_GUARD_NS
-        while self.handle.taken() == self.seen and guard.now_ns() < deadline:
+        var `guard` = MonotonicClock()
+        var deadline = `guard`.now_ns() + FAKE_GUARD_NS
+        while self.handle.taken() == self.seen and `guard`.now_ns() < deadline:
             pass
         self.made = self.handle.taken() != self.seen
         self.clock.resume()

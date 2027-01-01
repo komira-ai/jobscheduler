@@ -294,7 +294,7 @@ struct CliRuntime[R: CommandRunner, H: HostView, C: Clock](Runtime, Movable):
         security options name `userns` when the daemon remaps, and its data
         root is then `<root>/<uid>.<gid>`, the first ids of the range."""
         var printed = rust_trim(self._call("info", ["info", "--format", "{{json .SecurityOptions}} {{.DockerRootDir}}"]))
-        var at = printed.find(" ")
+        var at = printed.find(" ").or_else(-1)
         if at < 0:
             raise CliError.unreadable("info")
         var remaps = names_userns(String(printed[byte=0:at]))
@@ -328,7 +328,7 @@ struct CliRuntime[R: CommandRunner, H: HostView, C: Clock](Runtime, Movable):
         if self._profile_dir:
             dir = self._profile_dir.value().copy()
         else:
-            var at = spec.scratch.rfind("/")
+            var at = spec.scratch.rfind("/").or_else(-1)
             if at < 0 or spec.scratch == "/":
                 raise CliError.scratch("seccomp profile: the scratch directory has no parent")
             dir = String(spec.scratch[byte=0:at])
@@ -600,7 +600,7 @@ struct CliRuntime[R: CommandRunner, H: HostView, C: Clock](Runtime, Movable):
         if not text:
             return None
         var printed = rust_trim(text.value())
-        var at = printed.find(" ")
+        var at = printed.find(" ").or_else(-1)
         if at < 0:
             raise CliError.unreadable("inspect")
         var labels = read_labels(String(printed[byte = at + 1 :]))

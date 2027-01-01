@@ -53,7 +53,7 @@ inspect.append("inspect")
 inspect.append(layout)
 assert_equal(run_with(inspect, shown.copy(), MemoryOutput(), services), 0)
 assert_true(shown.text().startswith("manifest " + digest + "\n"))
-assert_true(shown.text().find("bundle hello 1.0.0 darwin/arm64 macos>=14.0\n") >= 0)
+assert_true(shown.text().find("bundle hello 1.0.0 darwin/arm64 macos>=14.0\n").or_else(-1) >= 0)
 work.remove()
 ```
 

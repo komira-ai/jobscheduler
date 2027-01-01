@@ -1,9 +1,9 @@
 # js_provider_lambdalabs
 
-The part of the Lambda Cloud provider that the watcher uses, in Mojo (`docs/design/mojo-jobscheduler.md`, step J33): the
-port of the items of the Rust crate `js-provider-lambdalabs` that the Rust crate `js-watch` builds on. The watcher reads
-what a scheduler has running in a Lambda account and, when told to, stops it; this package is how it reads and how it
-stops, and nothing else of the provider.
+The Lambda Cloud provider in Mojo (`docs/design/mojo-jobscheduler.md`, steps J33 and J30): the port of the Rust crate
+`js-provider-lambdalabs`. Step J33 ported what the watcher builds on: it reads what a scheduler has running in a Lambda
+account and, when told to, stops it. Step J30 ported the rest: the provider that launches, its catalog and allow list, the
+`lambdalabs` kind of the service's provider table, and the first-launch runner.
 
 - **The API key** `ApiKey`: read from a file that only its owner can use (`ApiKey.from_file`: a regular file owned by the
   user running the program, no group or other bit, one key of printable ASCII, at most 4096 bytes), opened without
@@ -26,11 +26,35 @@ stops, and nothing else of the provider.
   instance that is wholly the scheduler's and reads it back), on `release` and `sweep`.
 - **The doubles** `FakeLambda`, an account in memory that fails a call as scripted, and `CannedServer`, a server on
   loopback that answers canned replies by route and records what it was asked.
+- **Launch, rulesets and keys**: `LaunchRequest`, `FirewallRuleset` and `SshKey` and the five calls of `LambdaApi` that use
+  them (`launch`, `list_firewall_rulesets`, `create_firewall_ruleset`, `list_ssh_keys`, `create_ssh_key`), in the wire, the
+  client and the in-memory account. `LaunchRequest` holds the boot payload as a `Secret`, so it is not copied and never
+  printed.
+- **The provider** `LambdaProvider[A, C]`, over any `LambdaApi` and any `Clock`: it implements `CapacityProvider`
+  (`acquire`, `list`, `release`, `unresolved`, `observe`, `verify_instance`, `catalog`, `capacity`, `checks`, `host_prep`).
+  Its settings are an `ElasticConfig` (disabled and in dry-run mode until `enable()` and `live()`); the instance types it
+  may launch are an `OptionTable` read from the `[[option]]` rows of a TOML text; the GPU facts of each type are the
+  catalog table (`catalog.entry`). A launch goes through the guards, the preparation (the no-inbound firewall ruleset and
+  the ssh key), then one launch at a time under the launch lock; a launch that got no answer is remembered and refuses the
+  next acquire of its id until a list settles it.
+- **The kind** (`js_provider_lambdalabs.kind`): `build(table, ctx)` turns the provider table of a pool into a provider
+  and the facts the service needs of it offline (`Built.gpus`, `Built.gpu_class`), checks every rule that needs no network
+  and raises `Refused(field, reason)` naming the field. The key file is read through the service's `SecretFiles`.
+- **The first launch** (`js_provider_lambdalabs.first_launch`): `run(args, seams, clock)` launches one instance through the
+  provider, waits for it to be active and terminates it, under a boot deadline, a wall-clock cap and a spend cap. A dry
+  run prints the plan and its hash; `--go --plan-hash H` launches only that plan; `--teardown-only <state file>` finds
+  and terminates what a run left behind. `Seams` is what the program touches outside itself (waiting, wall-clock time,
+  the stop request, its output lines, the directory sync, the client); `first_launch_rig.Rig` is a set of seams over
+  `FakeLambda` and a `ManualClock`.
 
 What differs from the Rust crate: an `Aborter` takes no clock (nothing it does reads one); `Instance.first_healthy` is
-milliseconds since the Unix epoch; a handle that is shared (`FakeLambda`) is a copy over one state. Not ported, and left
-to step J30: launch, firewall rulesets, ssh keys, the catalog and its table, the options, the first launch, the
-configuration and the provider itself.
+milliseconds since the Unix epoch; a handle that is shared (`FakeLambda`) is a copy over one state; times are nanoseconds on
+komira's `Clock` and waits are milliseconds; the provider is generic over its client and clock where Rust holds trait
+objects; `catalog()` makes its call when it is called and returns a finished catalog; a warning that Rust logs is also
+returned as data (`Offered.faults`, `Parsed.warnings`, `Built.warnings`) so that a test can assert it; the config builders
+return changed copies; `max_machines` of 0 is refused; the `SecretFiles` of the kind is this package's own trait (a raised
+`Error` carries the reason); the first-launch flags are read by a hand-written parser (`first_launch_args`) and a launch has
+no binary around `run`; the state file is synced with `fdatasync` and a sync of its directory; the state file's I/O errors use the words of `io::ErrorKind` for a missing file, a refused one, an existing one and a path through a non-directory, and "other error" for any other cause (Rust names more kinds, such as a read-only file system), and a state file that is a directory is read with the standard library's own error text.
 
 The examples below are built and run as tests with the package.
 
@@ -60,7 +84,7 @@ try:
     _ = ApiKey.from_file(path)
 except e:
     refused = String(e)
-assert_true(refused.find("SECRET") < 0)
+assert_true(refused.find("SECRET").or_else(-1) < 0)
 assert_equal(
     refused,
     path
@@ -137,52 +161,131 @@ except e:
 assert_equal(refused, "refused: the instance is not wholly the scheduler's (Foreign)")
 ```
 
+## One launch per acquire id
+
+A provider over the in-memory account, live and enabled, launches one instance for an acquire id however often the id is
+asked for; the boot payload reaches the account and shows as `***` in the request's text:
+
+<!-- mojo-hidden from std.testing import assert_equal, assert_false, assert_true -->
+```mojo
+from js_elastic import BootPayload
+
+from js_provider_lambdalabs.rig import ask, live, rig
+
+var r = rig(live(5))
+var request = ask("acquire-1")
+request.payload = BootPayload("the-boot-payload")
+var first = r.provider.acquire(request)
+var second = r.provider.acquire(request)
+assert_true(first.is_accepted())
+assert_true(second.is_accepted())
+assert_equal(r.fake.launched(), 1)
+assert_true("***" in String(request))
+assert_false("the-boot-payload" in String(request))
+assert_equal(r.fake.launches()[0].user_data().value(), "the-boot-payload")
+```
+
+## The allow list and the catalog
+
+The allow list is the `[[option]]` rows of a TOML text. A type the catalog table does not know is skipped and named in the
+faults; a type it knows is offered once for each region that has capacity:
+
+<!-- mojo-hidden from std.testing import assert_equal, assert_true -->
+```mojo
+from js_provider_lambdalabs import Architecture, InstanceTypeOffer, OptionTable
+from js_provider_lambdalabs.catalog import entry
+from js_provider_lambdalabs.rig import offer
+from js_provider_lambdalabs.select import offers
+
+var table = OptionTable.parse(
+    '[[option]]\ninstance_type = "gpu_1x_h100_sxm5"\n\n[[option]]\ninstance_type = "gpu_1x_unknown"\n'
+)
+var types = List[InstanceTypeOffer]()
+types.append(offer("gpu_1x_h100_sxm5", 75, 1, Architecture.X86_64(), ["region-b", "region-a"]))
+types.append(offer("gpu_1x_unknown", 5, 1, Architecture.X86_64(), ["region-a"]))
+var found = offers(table, types, None)
+assert_equal(len(found.offers), 2)
+assert_equal(len(found.faults), 1)
+assert_true("gpu_1x_unknown" in found.faults[0])
+var eight = entry("gpu_8x_h100_sxm5")
+assert_equal(eight.value().count, UInt32(8))
+assert_true(Bool(eight.value().nvlink_domain))
+```
+
+## A table of the configuration becomes a provider
+
+The service hands `build` the provider table of a pool and a reader of secret files. The pool floor comes from the catalog
+table, and a field the kind does not know is refused by name:
+
+```mojo module
+from clock import ManualClock
+from std.testing import assert_equal
+from toml import parse_toml
+
+from js_elastic import SchedulerId
+
+from js_provider_lambdalabs.kind import Context, Refused, SecretFiles, build
+
+
+struct Files(SecretFiles, Copyable, Movable):
+    def __init__(out self):
+        pass
+
+    def read(self, path: String) raises -> List[UInt8]:
+        return List[UInt8]("a-key-of-one-word\n".as_bytes())
+
+
+def _context() raises -> Context[Files, ManualClock]:
+    return Context[Files, ManualClock](
+        scheduler=SchedulerId.new("sched-one"), max_machines=4, live=False, clock=ManualClock(), files=Files()
+    )
+
+
+def main() raises:
+    var good = 'api_key_file = "/run/key"\napi_url = "http://127.0.0.1:9"\ntypes = [{ name = "gpu_8x_h100_sxm5" }]\n'
+    var built = build(parse_toml(good.as_bytes()), _context())
+    assert_equal(built.gpus, UInt64(8))
+    assert_equal(built.gpu_class.as_str(), "nvidia-h100")
+    var unknown = parse_toml((good + 'colour = "red"\n').as_bytes())
+    var context = _context()
+    var field = String()
+    var reason = String()
+    try:
+        _ = build(unknown, context)
+    except refused:
+        field = refused.field
+        reason = refused.reason
+    assert_equal(field, "colour")
+    assert_equal(reason, "unknown field; known: api_key_file, regions, types, ssh_key, api_url")
+```
+
+## The first launch, as a dry run
+
+A dry run reads the instance types, prints the plan and the hash of its text, and launches nothing. The rig runs it over the
+in-memory account with a key file written owner-only:
+
+<!-- mojo-hidden from std.testing import assert_equal, assert_true -->
+```mojo
+from js_provider_lambdalabs.first_launch_rig import Rig, hash_of
+
+var r = Rig()
+var run = r.exec(r.args(List[String]()))
+assert_equal(run.status, 0)
+assert_true("instance type: gpu_1x_a10" in run.out)
+assert_true("dry run: nothing was launched." in run.out)
+assert_equal(hash_of(run.out).byte_length(), 16)
+assert_equal(r.fake.launched(), 0)
+```
+
 ## Not ported
 
-Every test of the Rust crate that has no Mojo test is left to step J30 (the provider, the catalog, the launch, the
-first launch, the options, the records) or has no Mojo form. By file, all of its tests:
+- `src/clock.rs` and its two tests: the provider is generic over komira's `Clock`, which has `MonotonicClock` and
+  `ManualClock` and their own tests.
+- The live tests (`tests/live.rs`, `tests/live/`, `tests/live_cloud.rs`): they need a real cloud.
+- `tests/offline/panicking.rs`: a panic inside a call has no Mojo form (a call that raises is the failure the other tests
+  cover).
+- `tests/http/scratch.rs`: the scratch helper of the Rust HTTP tests; the Mojo tests use `runtime_paths.test_tmpdir()`.
+- `examples/first_launch.rs`: the wiring of signal handlers and a real sleep around `run`. Nothing in Mojo calls `run`
+  yet; a program that does is a few lines of `main.mojo` over a `Seams` of its own.
 
-- `src/catalog_tests.rs` (5 tests)
-- `src/first_launch.rs` (2 tests)
-- `src/provider.rs` (1 tests)
-- `src/select_tests.rs` (6 tests)
-- `tests/first_launch/args.rs` (16 tests)
-- `tests/first_launch/durable.rs` (5 tests)
-- `tests/first_launch/existing.rs` (8 tests)
-- `tests/first_launch/go.rs` (15 tests)
-- `tests/first_launch/limits.rs` (8 tests)
-- `tests/first_launch/stop.rs` (7 tests)
-- `tests/first_launch/teardown.rs` (8 tests)
-- `tests/http/inputs.rs` (8 tests)
-- `tests/http/scratch.rs` (4 tests)
-- `tests/live_cloud.rs` (9 tests)
-- `tests/logging.rs` (1 tests)
-- `tests/no_live_host.rs` (2 tests)
-- `tests/offline/acquire.rs` (30 tests)
-- `tests/offline/checks.rs` (7 tests)
-- `tests/offline/config.rs` (4 tests)
-- `tests/offline/conformance.rs` (6 tests)
-- `tests/offline/host_prep.rs` (7 tests)
-- `tests/offline/inputs.rs` (19 tests)
-- `tests/offline/kind.rs` (9 tests)
-- `tests/offline/lagging.rs` (16 tests)
-- `tests/offline/options.rs` (9 tests)
-- `tests/offline/panicking.rs` (1 tests)
-- `tests/offline/records.rs` (16 tests)
-- `tests/user_data_logging.rs` (1 tests)
-
-By name, in files that are ported in part (the others of those files are):
-
-- `tests/fixtures_parse/directory.rs`: `fixtures_are_all_named_by_a_test`, `a_fixture_no_test_names_is_reported`
-- `tests/fixtures_parse/errors.rs`: `each_error_fixture_becomes_the_launch_answer_the_provider_gives_for_it`, `a_429_with_a_retry_after_is_still_an_unknown_launch`, `a_launch_answer_fixture_is_accepted_with_the_instance_it_lists`
-- `tests/fixtures_parse/instance_types.rs`: `the_catalog_converts_vcpus_gib_and_cents_into_the_offers_units`, `the_catalog_offers_a_type_in_each_region_that_has_capacity_and_none_otherwise`
-- `tests/fixtures_parse/instances.rs`: `the_provider_lists_only_the_instances_that_carry_this_schedulers_marks`, `a_launch_answer_gives_the_ids_it_lists`, `a_firewall_ruleset_answer_gives_id_name_region_and_the_number_of_rules`, `an_ssh_key_answer_gives_id_and_name_and_a_made_key_keeps_no_private_half`
-- `tests/http/fixtures.rs`: `ruleset_and_key_fixtures_carry_the_documented_fields`
-- `tests/http/launch.rs`: `a_launch_posts_the_documented_body_with_one_ssh_key_and_no_quantity`, `a_terminate_posts_one_id_and_reads_the_ids_the_answer_lists`, `launch_and_terminate_answers_that_are_not_the_documented_shape_are_malformed`, `a_launch_error_keeps_its_code_and_request_id_and_drops_the_text`, `the_provider_lists_then_launches_with_the_ownership_tags_and_name`, `statuses_and_codes_of_a_launch_become_the_provider_answers`, `a_launch_that_never_answers_is_unknown_at_the_limit`, `a_list_that_cannot_be_read_stops_the_launch`, `a_list_with_a_page_token_is_not_taken_for_everything`, `a_release_over_http_reads_terminates_one_id_and_reads_back`, `a_launch_posts_the_user_data_and_the_ruleset_ids_it_was_given`, `a_missing_ruleset_is_made_with_no_rules_in_the_region_and_attached_with_the_payload`, `a_ruleset_of_our_name_in_another_region_does_not_count_and_one_with_rules_is_refused`, `an_account_with_no_key_gets_one_made_by_the_api_and_the_private_half_is_not_kept`, `an_account_with_several_keys_and_none_named_is_refused_before_any_write`
-- `tests/offline/fake.rs`: `a_launch_starts_a_booting_instance_with_the_name_and_tags_asked_for`, `a_launch_the_real_api_would_refuse_fails_here_too`, `a_ruleset_is_made_with_no_rules_once_per_name_and_region`, `a_key_is_made_once_per_name`, `a_launch_may_attach_only_rulesets_the_region_holds_and_the_log_hides_the_user_data`, `the_new_calls_are_recorded_and_can_be_scripted_to_fail`
-- `tests/offline/own.rs`: `a_launch_is_tagged_with_scheduler_acquire_and_pool_and_one_tag_per_label`, `the_name_is_a_prefix_per_scheduler_and_a_hash_per_acquire`, `a_host_name_without_this_schedulers_prefix_is_refused_and_nothing_is_launched`, `labels_that_could_collide_or_overflow_are_refused_not_rewritten`, `the_number_of_tags_is_capped`
-- `tests/offline/release.rs`: `is_gone_is_only_a_trusted_404_on_a_read_by_id`, `unresolved_names_the_launches_that_got_no_answer`, `list_returns_ours_with_their_states_and_an_error_is_not_an_empty_list`, `candidates_come_cheapest_first_then_fewest_gpus_then_name_then_region`, `the_choice_is_the_same_whatever_order_the_api_lists_in`, `a_type_that_does_not_fit_or_has_no_capacity_is_left_out`, `cpu_memory_and_class_must_fit`, `a_failed_read_of_the_types_is_an_error_and_not_an_empty_choice`, `the_catalog_has_one_offer_per_region_with_capacity_and_the_facts_of_the_type`, `lambda_offers_still_state_on_demand_and_no_quota`, `the_catalog_carries_every_architecture_and_leaves_the_choice_to_the_demand`, `a_catalog_that_cannot_be_read_is_an_error_and_not_an_empty_catalog`, `the_provider_prepares_the_host_and_names_its_payload_limit`, `the_provider_is_usable_through_the_trait_object`
-
-The four tests of `tests/http/reads.rs` that have no same-named Mojo test (the instance list, the page token, one instance, the
-404 code) are ported under the names of `test_wire_instances.mojo`. The tests of `tests/offline/key.rs`,
-`tests/offline/model.rs`, `tests/offline/read.rs`, `src/http.rs` and `src/key.rs` are ported by name.
+Every other test of the Rust crate has a Mojo test of the same name, or of the name its file's header gives.

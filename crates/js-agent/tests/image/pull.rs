@@ -18,7 +18,7 @@ use js_oci::{Allow, Client, Digest};
 use js_testkit::dir::TestDir;
 use js_testkit::oci_registry::{Artifact, Fixture, REGISTRY};
 
-use crate::config::config_json;
+use crate::config::host_config_json;
 
 /// What one run of the verb did.
 struct Ran {
@@ -55,7 +55,7 @@ impl Cell {
 /// A small image: two layers (the verb never looks inside them here) and an entrypoint.
 fn image() -> Artifact {
     let layers = vec![b"layer zero ".repeat(40), b"layer one ".repeat(40)];
-    let config = config_json(r#"{"Entrypoint":["/bin/task"]}"#, layers.len());
+    let config = host_config_json(r#"{"Entrypoint":["/bin/task"]}"#, layers.len());
     Artifact::image(layers, &config)
 }
 

@@ -14,7 +14,7 @@ from std.testing import assert_equal, assert_false, assert_true
 
 from js_sched.admission.config import LoadConfig, PlacementLoad
 from js_sched.admission.counters import LoadCounters, Prediction
-from js_sched.admission.guard import DEMOTED_RUNS
+from js_sched.admission.`guard` import DEMOTED_RUNS
 from js_sched.admission.ledger import WorkerLoad
 from js_sched.admission.profile import Choice, Profile
 from js_sched.admission.state import Admission, LoadView

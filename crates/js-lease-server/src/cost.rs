@@ -15,7 +15,10 @@
 //! process, so a request that dials a new connection is billed that connection's setup.
 //!
 //! A request is counted once it is answered: one whose future is dropped first (its client went
-//! away, or its deadline passed) is not counted. A request is never served inside another's
+//! away, or its deadline passed) is not counted as served; the meter is told how long it had run
+//! ([`crate::metrics::MetricsSink::request_abandoned`]), so a request a client's limit cut
+//! short is seen. A host's own route counts a cordon and an uncordon apart from a read
+//! ([`OWN_HOST_VERBS`]). A request is never served inside another's
 //! count: the route layer is on the HTTP routers and the job service's calls are counted on the
 //! job service's port, so no request is both.
 
@@ -24,6 +27,7 @@ use std::future::{Future, poll_fn};
 use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use axum::extract::{MatchedPath, Request, State};
 use axum::middleware::Next;
@@ -115,24 +119,71 @@ pub(crate) async fn metered<F: Future>(work: F) -> (F::Output, Bill) {
     (done, spent.bill())
 }
 
+/// A request being served: dropped before its answer, it tells the meter how long it had run.
+struct Serving<'a> {
+    meter: &'a Meter,
+    route: &'a str,
+    began: Duration,
+    answered: bool,
+}
+
+impl Drop for Serving<'_> {
+    fn drop(&mut self) {
+        if !self.answered {
+            let took = self.meter.reading().saturating_sub(self.began);
+            self.meter.sink().request_abandoned(self.route, took);
+        }
+    }
+}
+
 /// Awaits `work`, a request of `route`, as one request, and tells `meter` how long it took and
-/// what it spent; what it gave.
+/// what it spent; what it gave. Dropped before `work` is done (the client went away), it tells
+/// `meter` how long the request had run.
 pub(crate) async fn served<F: Future>(meter: &Meter, route: &str, work: F) -> F::Output {
+    let mut serving = Serving {
+        meter,
+        route,
+        began: meter.reading(),
+        answered: false,
+    };
     let ((done, bill), took) = meter.timed_await(metered(work)).await;
+    serving.answered = true;
     meter.sink().request_served(route, took, bill);
     done
 }
 
+/// The template of a host's own routes, whose last path segment is the host id with a verb
+/// after a colon for a cordon or an uncordon (`/v1/hosts/burst-1:cordon`).
+const OWN_HOST: &str = "/v1/hosts/{target}";
+
+/// The verbs of [`OWN_HOST`] and the routes their requests are counted under: a read keeps the
+/// template.
+const OWN_HOST_VERBS: [(&str, &str); 2] = [
+    (":cordon", "/v1/hosts/{target}:cordon"),
+    (":uncordon", "/v1/hosts/{target}:uncordon"),
+];
+
+/// The route a request of `path` that matched `template` is counted under: the template, with
+/// the verb of a host's own call. Every value is written in this code, never the client's.
+fn route_of<'a>(template: &'a str, path: &str) -> &'a str {
+    let verb = OWN_HOST_VERBS
+        .iter()
+        .find(|(verb, _)| template == OWN_HOST && path.ends_with(verb));
+    verb.map_or(template, |(_, route)| route)
+}
+
 /// The layer of a router's routes: serves each request of a route as one request of that
-/// route, by its path template (such as `/v1/agent/heartbeat`), counted by `meter`. A request
-/// no route matched is not counted (a route layer runs for matched routes alone).
+/// route, by its path template (such as `/v1/agent/heartbeat`; a host's own cordon and uncordon
+/// with their verb, [`route_of`]), counted by `meter`. A request no route matched is not
+/// counted (a route layer runs for matched routes alone).
 pub(crate) async fn route(
     State(meter): State<Meter>,
     path: MatchedPath,
     request: Request,
     next: Next,
 ) -> Response {
-    served(&meter, path.as_str(), next.run(request)).await
+    let route = route_of(path.as_str(), request.uri().path()).to_owned();
+    served(&meter, &route, next.run(request)).await
 }
 
 #[cfg(test)]

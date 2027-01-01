@@ -45,12 +45,18 @@
 //! and the check line logs that series, and after its other fields the mean of the series as the
 //! run recorded it (`cpu_recorded_mean_millicores`) and how far over its cores the host was over
 //! the run (`cpu_squeeze_permille`, 1000 where it was not or was never heard), so the learned mean
-//! can be read beside what the run recorded. It teaches the memory profile when it succeeded and
+//! can be read beside what the run recorded. Last, when the run recorded a memory series, the line
+//! gives where its measured peak came (`memory_peak_offset_ms`, from the run's start to the first
+//! point of the series that holds its most memory), so it can be read beside the offset of the
+//! peak its placement was charged (`memory_peak_offset_ms` of the line that logged the
+//! placement). It teaches the memory profile when it succeeded and
 //! its memory series is whole. A run its host's memory ended teaches no profile; it is scored in
 //! its class's check 3 (`sizes_kill`), and while that window holds a miss the memory shadow reads
-//! no memory curve for the class. The profiles of all classes hold at most
-//! [`bound::PROFILE_BYTES`], each class's bytes counted as it learns; past it the classes whose
-//! last run ended earliest go ([`bound`]). A restart loads them from the sizes the last server
+//! no memory curve for the class. The profiles of all classes hold at most their budget
+//! ([`ProfileBudget`], a share of the server's memory limit), each class's bytes counted as it
+//! learns; past nine tenths of it the classes idle past the history retention are released in the
+//! background, and at the budget the classes whose last run ended earliest are evicted, but never
+//! a class a job queued, placed or running names ([`bound`]). A restart loads them from the sizes the last server
 //! kept in the store (`sizes_stored`); one that finds none kept rebuilds them from the job records
 //! the store keeps; the runs freed while it reads them are held, and once the ended jobs are taught
 //! one line says the checks start ([`JobSizes::log_checks_start`]), before the held runs' checks.
@@ -62,13 +68,16 @@
 //! from them: the host sum of the placer reads it for each job on a curve host.
 //! Every line of this module is logged under the target `js_sched_placer::sizes::profile`.
 
-use js_jobs::{JobRecord, JobResult};
+use std::cmp::Reverse;
+
+use js_jobs::{JobId, JobRecord, JobResult};
 use js_sizing::{
     CPU_PRESSURE_MAX_PERMILLE, CPU_UNIT, Checks, HeldOut, HeldOutWindow, JobCurve, Key,
     MEMORY_SLOTS, MEMORY_UNIT, MemoryChecks, MemoryCurve, Outcome, Profile, Run, RunCurves,
     RunSeries, SeriesWindow, StoredClass, StoredMemoryChecks, StoredTailSpans, TailSpans,
     in_curve_slots,
 };
+use js_types::MemorySeries;
 use js_types::sched::FarmTime;
 use js_types::{CpuBasis, MemoryBasis, Slots};
 use tracing::info;
@@ -84,6 +93,7 @@ use ahead::prediction_slots;
 pub(super) mod ahead;
 #[path = "sizes_profile_bound.rs"]
 mod bound;
+pub use bound::ProfileBudget;
 #[path = "sizes_profile_curves.rs"]
 mod curves;
 #[path = "sizes_profile_demand.rs"]
@@ -281,7 +291,7 @@ impl ClassProfile {
     }
 }
 
-/// The profiles of every class, holding at most [`bound::PROFILE_BYTES`] bytes in all.
+/// The profiles of every class, holding at most their budget's bytes in all ([`ProfileBudget`]).
 #[derive(Debug, Clone, Default)]
 pub(super) struct Profiles {
     classes: bound::Classes,
@@ -351,6 +361,42 @@ impl Profiles {
     /// Every class that has profiles, in key order.
     pub(super) fn keys(&self) -> impl Iterator<Item = &Key> {
         self.classes.keys()
+    }
+
+    /// Takes the place of `replaced`: held to its budget, counting on its counters.
+    pub(super) fn carry_from(&mut self, replaced: &Profiles) {
+        self.classes.carry_from(&replaced.classes);
+    }
+
+    /// Bounds the profiles by `budget`, evicting at once while they hold more than it.
+    pub(super) fn set_budget(&mut self, budget: ProfileBudget) {
+        self.classes.set_budget(budget);
+    }
+
+    /// The background release of the profiles at `now_ms` ([`bound`]); how many classes went.
+    pub(super) fn release(&mut self, now_ms: u64) -> usize {
+        self.classes.release(now_ms)
+    }
+
+    /// Whether `job` names its classes already ([`bound::Classes::name`]).
+    pub(super) fn is_named(&self, job: &JobId) -> bool {
+        self.classes.is_named(job)
+    }
+
+    /// Names the classes `keys` as in use by `job` ([`bound::Classes::name`]).
+    pub(super) fn name(&mut self, job: JobId, keys: Vec<Key>) {
+        self.classes.name(job, keys);
+    }
+
+    /// Lets go the jobs `keep` does not say are queued, placed or running
+    /// ([`bound::Classes::retain_named`]).
+    pub(super) fn retain_named(&mut self, keep: impl Fn(&JobId) -> bool) {
+        self.classes.retain_named(keep);
+    }
+
+    /// What the profiles hold against their budget.
+    pub(super) fn memory(&self) -> crate::telemetry::ProfileMemory {
+        self.classes.memory()
     }
 
     /// Gives the class `key` the memory checks a server kept for it as `checks`, counting its bytes
@@ -596,10 +642,20 @@ impl Profiles {
                 memory_fit_permille = memory.fit_permille,
                 cpu_recorded_mean_millicores = cpu.recorded_mean,
                 cpu_squeeze_permille = cpu.squeeze_permille,
+                memory_peak_offset_ms = result.memory_series.as_ref().and_then(peak_offset_ms),
                 "a run was checked against its class's profile"
             );
         }
     }
+}
+
+/// Where `series` reached its most memory: the offset from the run's start, in milliseconds, of
+/// the first of its points that holds its largest figure; `None` for a series with no point.
+fn peak_offset_ms(series: &MemorySeries) -> Option<u64> {
+    let step_ms = u64::from(series.granularity_secs) * 1_000;
+    let first_most = |(at, point): &(usize, &u32)| (**point, Reverse(*at));
+    let most = series.points.iter().enumerate().max_by_key(first_most);
+    most.map(|(at, _)| (at as u64).saturating_mul(step_ms))
 }
 
 impl JobSizes {
@@ -619,6 +675,15 @@ impl JobSizes {
         let class = self.profiles.as_ref()?.classes.get(key)?;
         let class = Some(class).filter(|class| class.held_out.pass())?;
         MemoryCurve::of(class.memory_runs(), flat_bytes, now.as_millis())
+    }
+
+    /// Drops from the profiles, as their bound drops classes, every class whose last run ended at
+    /// or before `ended_ms`, keeping the others (`bound`); the summaries the flat sizes read keep
+    /// every class. The history keeps profiles.
+    #[cfg(test)]
+    pub(crate) fn drop_profiles_ended_by(&mut self, ended_ms: u64) {
+        let profiles = self.profiles.as_mut().expect("profiles are kept");
+        profiles.classes.bound_to_ended_after(ended_ms);
     }
 
     /// The memory curve `key`'s class holds, from the class's first kept memory run

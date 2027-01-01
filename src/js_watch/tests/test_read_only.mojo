@@ -237,7 +237,7 @@ def _read(path: String) raises -> String:
 
 
 def _name_of(path: String) -> String:
-    var at = path.rfind("/")
+    var at = path.rfind("/").or_else(-1)
     return String(path[byte = at + 1 : path.byte_length()])
 
 
@@ -291,7 +291,7 @@ def _methods(text: String, header: String) raises -> List[String]:
     by reading the block from its opening line to the first line that starts at
     column 0, in either spelling of a declaration (`def`, `fn`). Names come
     back in the order of the file."""
-    var start = text.find(header)
+    var start = text.find(header).or_else(-1)
     if start < 0:
         raise Error(String(header, " not found"))
     var names = List[String]()

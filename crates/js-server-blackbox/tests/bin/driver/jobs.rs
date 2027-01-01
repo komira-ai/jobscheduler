@@ -1,8 +1,10 @@
 //! The job service's gateway as a client of the farm submits to it: `SubmitJob` of a job of the
-//! test under its class's history key, and the state the service reports of a job.
+//! test under its class's history key (or, for a recorded run, its history key and labels as the
+//! farm's client named its classes), and the state the service reports of a job.
 
 use js_client::Client;
 use js_server_blackbox::profile::JobName;
+use js_server_blackbox::recorded::{Job, submit_of};
 use serde_json::json;
 
 /// The state of a job that ended with exit status zero.
@@ -39,9 +41,37 @@ impl Gateway {
             "wallLimitSeconds": "600",
             "historyKey": name.class.name(),
         }});
+        self.post(&id, &body)
+    }
+
+    /// Submits the recorded job `job` as its run was submitted: under its history key and
+    /// labels, asking what it asked for, with its wall limit and priority.
+    pub fn submit_recorded(&self, job: &Job) -> Result<(), String> {
+        let submit = submit_of(&job.run);
+        let mut spec = json!({
+            "jobId": job.id,
+            "image": IMAGE,
+            "command": "run",
+            "needs": {
+                "cpuMillis": submit.cpu_millis.to_string(),
+                "memoryBytes": submit.memory_bytes.to_string(),
+            },
+            "wallLimitSeconds": submit.wall_limit_secs.to_string(),
+            "priority": submit.priority,
+            "labels": submit.labels,
+        });
+        if let Some(key) = submit.history_key {
+            spec["historyKey"] = json!(key);
+        }
+        self.post(&job.id, &json!({ "spec": spec }))
+    }
+
+    /// `SubmitJob` of the job `id` with `body`. The service answers a new job `201`; a job it
+    /// already holds (a submit whose answer was lost, `409`) counts as submitted.
+    fn post(&self, id: &str, body: &serde_json::Value) -> Result<(), String> {
         let reply = self
             .client
-            .post("/v1/jobs", &body)
+            .post("/v1/jobs", body)
             .map_err(|e| format!("submit {id}: {e}"))?;
         match reply.status {
             200..=299 | 409 => Ok(()),

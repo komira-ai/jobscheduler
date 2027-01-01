@@ -148,6 +148,26 @@ pub struct CurveChecks {
     pub memory: CheckCounts,
 }
 
+/// What the class profiles hold against their budget (`sizes_profile_bound`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ProfileMemory {
+    /// The bytes the profiles of every class hold.
+    pub held_bytes: u64,
+    /// The most bytes they may hold, a share of the server's memory limit; `None` when they are
+    /// not bounded (no limit could be read).
+    pub budget_bytes: Option<u64>,
+    /// How many classes the background release let go: idle past the history retention, once the
+    /// profiles held more than nine tenths of the budget.
+    pub released: u64,
+    /// How many classes not in use were evicted at the budget, whenever their last run ended.
+    pub evicted: u64,
+    /// Whether the profiles hold more than their budget: every class left is in use (a job
+    /// queued, placed or running names it), and none is let go.
+    pub over_budget: bool,
+    /// How many times the profiles went over their budget.
+    pub over_budget_total: u64,
+}
+
 /// One host's load as the scheduler charges it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HostLoad {
@@ -173,6 +193,9 @@ pub struct Telemetry {
     /// The checks of those runs against their classes' profiles; all zero with
     /// [`crate::sizes::Curves::Off`].
     pub checks: CurveChecks,
+    /// What the class profiles hold against their budget; `None` with
+    /// [`crate::sizes::Curves::Off`], which keeps none.
+    pub profiles: Option<ProfileMemory>,
 }
 
 #[cfg(test)]

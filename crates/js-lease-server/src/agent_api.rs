@@ -132,6 +132,7 @@ use self::host_cert::{CertifiedHost, HOST_CERTIFICATE_REQUIRED};
 use crate::admit::{reports_dispatch_poll, reports_held_beat};
 use crate::agents::Agents;
 use crate::api::{BODY_LIMIT, Peer};
+use crate::host_lane::on_host_lane;
 use crate::job_loss;
 use crate::job_store::ServerJobs;
 use crate::job_whole;
@@ -156,6 +157,7 @@ pub(crate) mod rows;
 
 use self::held::{HostFacts, Inputs};
 pub(crate) use self::refused::Refused;
+use crate::store::names::HEARTBEAT_LISTING;
 
 /// The watch of a heartbeat whose reply may be held, and what building it again needs.
 type Watched = (crate::held_beat::Watch, Arc<held::Inputs>);
@@ -225,8 +227,19 @@ pub(crate) async fn serve_hello(
 /// The hello of the host a certificate names (`certified`), from the credential the
 /// certificate gives (`who`): the hello must name the certificate's host, is admitted into the
 /// pool it names, and may move a host that is not live onto the certificate's credential
-/// ([`host_cert`]).
+/// ([`host_cert`]). Its store work runs on the host lane, as everything under the gate of the
+/// host writes ([`crate::host_lane`]).
 async fn serve_hello_in(
+    agents: &Arc<Agents>,
+    given: (Credential, &CertifiedHost),
+    body: Result<Bytes, BytesRejection>,
+    between: &(dyn Fn() + Sync),
+) -> Result<Json<Welcome>, Refused> {
+    on_host_lane(serve_hello_on_lane(agents, given, body, between)).await
+}
+
+/// [`serve_hello_in`], on the host lane.
+async fn serve_hello_on_lane(
     agents: &Arc<Agents>,
     given: (Credential, &CertifiedHost),
     body: Result<Bytes, BytesRejection>,
@@ -475,7 +488,7 @@ async fn serve_jobs(
     let sequenced = heartbeat.seq.is_some();
     let placing = Arc::clone(agents);
     let kept = Arc::clone(&inputs);
-    let served = blocking(move || {
+    let commit_listing = move || {
         let metrics = placing.meter().sink();
         let context = inputs.context(metrics);
         let (listed, retired) = (&inputs.listed, &inputs.retired);
@@ -546,8 +559,8 @@ async fn serve_jobs(
             }
             served => served,
         }
-    })
-    .await;
+    };
+    let served = blocking(move || js_state::named(HEARTBEAT_LISTING, commit_listing)).await;
     // What the listing ended or freed can make room for a queued job: the beat pokes the
     // placement poller, whose pass places it when something the pass depends on changed since
     // the last one ([`crate::poller::Poller::poke_after_beat`]), and its start rides on the
@@ -702,6 +715,10 @@ mod log_tests;
 #[cfg(test)]
 #[path = "agent_api_memory_retry_tests.rs"]
 mod memory_retry_tests;
+
+#[cfg(test)]
+#[path = "agent_api_own_host_busy_tests.rs"]
+mod own_host_busy_tests;
 
 #[cfg(test)]
 #[path = "agent_api_log_life_tests.rs"]

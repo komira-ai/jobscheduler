@@ -33,8 +33,10 @@ use js_types::HostId;
 use tracing::{error, info};
 
 use super::Agents;
+use crate::host_lane::on_host_lane;
 use crate::job_alloc::{self, Freed};
 use crate::job_store::ServerJobs;
+use crate::store::names::{HOST_BINDINGS, RETIRE};
 use crate::util::blocking;
 
 /// Why a retirement was not made, or not wholly.
@@ -61,6 +63,12 @@ impl Agents {
     /// host), or whose row the job store keeps ([`js_jobs::Kept`]); [`RetireFault::Unsaved`]
     /// when a store could not be read or written.
     pub(crate) async fn retire(self: &Arc<Self>, host: &HostId) -> Result<bool, RetireFault> {
+        // On the host lane, as everything under the gate ([`crate::host_lane`]).
+        on_host_lane(self.retire_on_lane(host)).await
+    }
+
+    /// [`Agents::retire`], its store work on the host lane.
+    async fn retire_on_lane(self: &Arc<Self>, host: &HostId) -> Result<bool, RetireFault> {
         let gate = self.host_writes.lock().await;
         // What the store holds of the host is taken into the registry first, as before a hello:
         // a taint another server stored keeps the host (and is not written over by the next
@@ -73,7 +81,8 @@ impl Agents {
         let judged = match self.jobs.clone() {
             Some(jobs) => {
                 let (id, grace) = (host.clone(), self.registry.longest_grace());
-                let judged = blocking(move || jobs.retire_node(&id, grace)).await;
+                let retire = move || jobs.retire_node(&id, grace);
+                let judged = blocking(move || js_state::named(RETIRE, retire)).await;
                 judged.map_err(unsaved)?
             }
             None => Retire::Absent,
@@ -85,12 +94,14 @@ impl Agents {
         };
         if let Some(jobs) = self.jobs.clone() {
             let id = host.clone();
-            let freed = blocking(move || free_given_up(&jobs, &id)).await;
+            let freed =
+                blocking(move || js_state::named(RETIRE, || free_given_up(&jobs, &id))).await;
             freed.map_err(unsaved)?;
         }
         let record = self.registry.forget_host(host);
         let (this, id) = (Arc::clone(self), host.clone());
-        let binding = blocking(move || this.store.forget(&id)).await;
+        let binding =
+            blocking(move || js_state::named(HOST_BINDINGS, || this.store.forget(&id))).await;
         let binding = binding.map_err(unsaved)?;
         drop(gate);
         // A save that fails is logged by the save itself.

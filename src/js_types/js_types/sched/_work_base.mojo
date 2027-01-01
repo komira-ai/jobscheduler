@@ -11,7 +11,7 @@
 # differently from Rust.
 # =============================================================================
 
-from std.hashlib import Hashable, Hasher
+from std.hash import Hashable, Hasher
 
 
 # The length of a `ResultRef`'s identity, in bytes.

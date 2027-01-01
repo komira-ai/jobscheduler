@@ -221,7 +221,7 @@ def _carries(addrs: String, bind: String) -> Bool:
             if ws[j] == "inet":
                 if j + 1 < len(ws):
                     var addr = ws[j + 1]
-                    var slash = addr.find("/")
+                    var slash = addr.find("/").or_else(-1)
                     if slash >= 0:
                         var bare = String(addr[byte=0:slash])
                         addr = bare

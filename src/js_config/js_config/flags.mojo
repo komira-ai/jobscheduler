@@ -396,7 +396,7 @@ def _split(text: String) -> List[String]:
     var out = List[String]()
     var start = 0
     while True:
-        var at = text.find(",", start)
+        var at = text.find(",", start).or_else(-1)
         if at < 0:
             out.append(String(text[byte=start:]))
             break

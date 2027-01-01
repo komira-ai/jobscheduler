@@ -89,7 +89,7 @@ def _trimmed(path: String) -> String:
 def dir_part(path: String) -> String:
     """The directory `path` is in: the text before its last `/` (`/` when that
     is the first character), and `.` when it has no `/`."""
-    var cut = path.rfind("/")
+    var cut = path.rfind("/").or_else(-1)
     if cut < 0:
         return String(".")
     if cut == 0:
@@ -150,7 +150,7 @@ def canonical_db(db: String) raises SqliteError -> String:
         # links left.
         if _has_no_name(text):
             return _resolved(text)
-        var name = String(text[byte = text.rfind("/") + 1 :])
+        var name = String(text[byte = text.rfind("/").or_else(-1) + 1 :])
         var dir = _resolved(dir_part(text))
         var full = dir + name
         if dir != "/":

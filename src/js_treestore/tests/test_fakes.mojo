@@ -254,7 +254,8 @@ def test_an_entry_of_another_kind_and_an_unreadable_directory_are_refused_or_cou
     var octal = String()
     var rest = sum
     for _ in range(6):
-        octal = String(rest % 8) + octal
+        var joined = String(rest % 8) + octal
+        octal = joined^
         rest = rest // 8
     for i in range(6):
         l.bytes[148 + i] = octal.as_bytes()[i]

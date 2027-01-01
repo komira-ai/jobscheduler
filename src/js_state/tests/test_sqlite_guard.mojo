@@ -20,7 +20,7 @@ from std.tempfile import mkdtemp
 from std.testing import assert_equal, assert_false, assert_true
 
 from js_state.sqlite import SqliteError, StoreLock
-from js_state.sqlite.guard import canonical_db, canonical_lock, dir_part
+from js_state.sqlite.`guard` import canonical_db, canonical_lock, dir_part
 
 
 def _remove_tree(path: String):

@@ -6,7 +6,7 @@
 # The ported tests of crates/js-sizing/src/tests/host_sum.rs:
 # the_fade_is_the_measured_table_and_is_gone_at_62_seconds,
 # a_correction_fades_rounded_up_for_both_signs_and_is_gone_by_62_seconds,
-# a_reported_job_is_corrected_up_or_down_and_fades_to_its_curve,
+# a_reported_job_is_held_at_its_report_while_its_curve_runs_and_never_lowered,
 # jobs_of_different_periods_sum_where_both_change,
 # jobs_of_different_ages_are_summed_at_their_own_ages,
 # the_host_term_is_signed_fades_and_the_total_is_never_below_0,
@@ -80,33 +80,34 @@ def test_a_correction_fades_rounded_up_for_both_signs_and_is_gone_by_62_seconds(
     assert_equal(faded(Int64.MIN, 0), Int64.MIN)
 
 
-def test_a_reported_job_is_corrected_up_or_down_and_fades_to_its_curve() raises:
+def test_a_reported_job_is_held_at_its_report_while_its_curve_runs_and_never_lowered() raises:
     var curve = JobCurve.held(500, 100000)
     var up = JobTerm.reported(curve.copy(), 801)
-    assert_equal(up.correction(), 301)
+    assert_equal(up.correction(), 0)
     assert_true(up.curve() == curve)
     assert_equal(up.at(0), 801)
-    assert_equal(up.at(2000), 729)
-    assert_equal(up.at(61999), 507)
-    assert_equal(up.at(62000), 500)
+    assert_equal(up.at(2000), 801)
+    assert_equal(up.at(61999), 801)
+    assert_equal(up.at(62000), 801)
+    assert_equal(up.at(99999), 801)
+    assert_equal(up.at(100000), 0)
     var down = JobTerm.reported(curve.copy(), 199)
-    assert_equal(down.correction(), -301)
-    assert_equal(down.at(0), 199)
-    assert_equal(down.at(2000), 272)
+    assert_equal(down.correction(), 0)
+    assert_equal(down.at(0), 500)
+    assert_equal(down.at(2000), 500)
     assert_equal(down.at(62000), 500)
     assert_equal(down.at(100000), 0)
     var low = JobTerm.corrected(JobCurve.held(100, 10000), -300)
     assert_equal(low.at(0), 0)
     var silent = JobTerm.reported(JobCurve.held(100, 10000), 0)
-    assert_equal(silent.at(0), 0)
-    assert_equal(silent.at(2000), 24)
-    assert_equal(silent.at(62000), 0)
+    assert_equal(silent.at(0), 100)
+    assert_equal(silent.at(2000), 100)
+    assert_equal(silent.at(10000), 0)
     assert_equal(JobTerm(curve.copy()).correction(), 0)
     assert_equal(JobTerm(curve.copy()).at(0), 500)
-    var huge = JobTerm.reported(JobCurve(), 18446744073709551615)
-    assert_equal(huge.correction(), Int64.MAX)
-    var tiny = JobTerm.reported(JobCurve.held(18446744073709551615, 1000), 0)
-    assert_equal(tiny.correction(), Int64.MIN)
+    var huge = JobTerm.reported(JobCurve.held(1, 1000), 18446744073709551615)
+    assert_equal(huge.at(999), 18446744073709551615)
+    assert_equal(huge.at(1000), 0)
 
 
 def test_jobs_of_different_periods_sum_where_both_change() raises:
@@ -224,6 +225,9 @@ def test_sums_and_terms_are_equal_only_when_every_part_is() raises:
     assert_true(base != JobTerm.corrected(curve.copy(), 8))
     assert_true(base != JobTerm.corrected(JobCurve.held(101, 5000), 7))
     assert_true(JobTerm(curve.copy()) != JobTerm.starting(curve.copy(), 10))
+    assert_true(JobTerm.reported(curve.copy(), 7) == JobTerm.reported(curve.copy(), 7))
+    assert_true(JobTerm.reported(curve.copy(), 7) != JobTerm.reported(curve.copy(), 8))
+    assert_true(JobTerm.reported(curve.copy(), 7) != JobTerm(curve.copy()))
     var one = HostSum(_terms(JobTerm(curve.copy())), 5, 3)
     assert_true(one == HostSum(_terms(JobTerm(curve.copy())), 5, 3))
     assert_false(one != HostSum(_terms(JobTerm(curve.copy())), 5, 3))
@@ -245,7 +249,7 @@ def test_a_total_past_the_largest_figure_is_held_at_it() raises:
 def main() raises:
     test_the_fade_is_the_measured_table_and_is_gone_at_62_seconds()
     test_a_correction_fades_rounded_up_for_both_signs_and_is_gone_by_62_seconds()
-    test_a_reported_job_is_corrected_up_or_down_and_fades_to_its_curve()
+    test_a_reported_job_is_held_at_its_report_while_its_curve_runs_and_never_lowered()
     test_jobs_of_different_periods_sum_where_both_change()
     test_jobs_of_different_ages_are_summed_at_their_own_ages()
     test_the_host_term_is_signed_fades_and_the_total_is_never_below_0()

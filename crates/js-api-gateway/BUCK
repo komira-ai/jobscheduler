@@ -1,11 +1,29 @@
 load("//:buildrules.bzl", "cargo_package")
+load(":routes.bzl", "mojo_routes", "routes_unit")
 
 # What this package reads beyond what buildrules gives each of its units (a library src/ and
 # build.rs, a test target tests/), which a Buck2 action sees only when declared:
 # the library's tests compile js-proto's proto/ files when they run.
 cargo_package(
     path = ".",
-    extra_srcs = [
-        "//crates/js-proto:proto",
-    ],
+    extra_srcs = ["//crates/js-proto:proto"],
+)
+
+# The route table and the call glue of the package src/js_gateway, `routes.mojo` and `calls.mojo`, written by the
+# binary `js-api-gateway-mojo` from the job service's descriptor set (routes.bzl); src/js_gateway is compiled from
+# them.
+mojo_routes(
+    name = "mojo_routes",
+    descriptors = "//crates/js-proto:proto_descriptors",
+    render = routes_unit(),
+    visibility = ["PUBLIC"],
+)
+
+# The golden tables of the error mapping (tests/golden), which the Mojo package src/js_gateway reads in its tests (its
+# `test_data`) to hold its own mapping to Rust's; exported by reference, so the directory stays at its path.
+export_file(
+    name = "tests/golden",
+    src = "tests/golden",
+    mode = "reference",
+    visibility = ["PUBLIC"],
 )

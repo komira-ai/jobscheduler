@@ -83,7 +83,7 @@ struct DigestRef(Copyable, Movable, Equatable, Writable):
         `@` that is not `sha256:` and 64 lower case hex digits is
         `BadDigest`, judged before the name; an empty name or one with a
         byte that is not printable ASCII without spaces is `BadName`."""
-        var at = text.find("@")
+        var at = text.find("@").or_else(-1)
         if at < 0:
             raise DigestRefError.NoDigest
         var name = _part(text, 0, at)

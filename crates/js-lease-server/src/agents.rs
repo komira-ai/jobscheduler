@@ -26,6 +26,7 @@ use std::time::Duration;
 
 use js_agent_wire::{Heartbeat, Hello, Taint};
 use js_registry::{Binding, Credential, OsSessions, Registry};
+use js_sched_placer::sizes::{Curves, ProfileBudget};
 use js_state::Revision;
 use js_types::{HostId, ProviderId};
 use tracing::{error, info, warn};
@@ -40,10 +41,12 @@ use crate::drain::Drain;
 use crate::error::StartupError;
 use crate::held_beat::{self, Wakes};
 use crate::host_keys::Writes;
+use crate::host_lane::on_host_lane;
 use crate::job_expiry::JobLimits;
 use crate::job_sizes::Sizes;
 use crate::job_store::{self, FeedTrim, HistoryTrim, ServerJobs};
 use crate::logs::{self, LogGrants};
+use crate::memory_limit::profile_budget;
 use crate::metrics::Meter;
 use crate::poller::Poller;
 use crate::rate::HelloLimiter;
@@ -51,6 +54,7 @@ use crate::sched::place::SchedPlacer;
 use crate::sched::rank::static_then;
 use crate::sched::taint_skips::TaintSkips;
 use crate::store::ServerStore;
+use crate::store::names::HOST_BINDINGS;
 use crate::usage_hub::Usage;
 use crate::usage_map::limits_of;
 use crate::usage_setup::UsageSetup;
@@ -264,6 +268,7 @@ fn placed_in(
         job_sources,
         providers,
         dispatch,
+        memory_root,
     } = *agents;
     // An orphan is ended once listed for longer than any job may run.
     let job_limits = job_limits.with_orphan_after(backfill.max_job_wall);
@@ -284,7 +289,19 @@ fn placed_in(
         memory_schedulable_percent = memory.get(),
         "the placement engine books this share of the memory each host reports"
     );
-    let placer = placer(backfill, load, (memory, cold, curves), cold_on, clock);
+    // The class profiles hold at most a share of the server's own memory limit, read now; under
+    // `--placement-curves off` the placer keeps none, so there is nothing to read or log.
+    let profiles = match curves.mode {
+        Curves::Off => ProfileBudget::default(),
+        Curves::Shadow | Curves::On => profile_budget(&memory_root, usage.history_retention_days),
+    };
+    let placer = placer(
+        backfill,
+        load,
+        (memory, cold, curves),
+        (cold_on, profiles),
+        clock,
+    );
     let later: Vec<_> = more.into_iter().map(|more| split(more.pool).0).collect();
     let pools = (pool, later);
     let registry = Registry::with_pools(pools, clock.clone(), OsSessions, placer.clone())
@@ -305,7 +322,7 @@ fn placed_in(
         Some(setup) => {
             let opened = job_store::open((state_file, kept_store.clone()), setup, &job_sources)?;
             restore_job_taints(&opened.jobs, &store, &mut bindings, setup.flag)?;
-            let sizes = crate::job_sizes::begin(&placer, &opened.jobs);
+            let sizes = crate::job_sizes::begin(&placer, &opened.jobs, job_sources.pause.as_ref());
             let history = HistoryTrim::new(Arc::clone(&opened.store), history_days);
             let (jobs, feed, state) = (opened.jobs, opened.feed, opened.store);
             (Some(jobs), Some(feed), Some(history), Some(state), sizes)
@@ -592,7 +609,7 @@ impl Agents {
         writes: Writes,
     ) -> io::Result<Option<Revision>> {
         let this = Arc::clone(self);
-        blocking(move || this.store.commit(writes)).await
+        blocking(move || js_state::named(HOST_BINDINGS, || this.store.commit(writes))).await
     }
 
     /// Holds the binding of `change` as committed at `revision`.
@@ -667,15 +684,17 @@ impl Agents {
         let stray = stray.filter(|_| untainted(&check.host));
         if let Some(cleared) = stray {
             let gate = self.host_writes.lock().await;
-            self.end_stored_taint(&check.host, cleared).await?;
+            // On the host lane, as everything under the gate ([`crate::host_lane`]).
+            on_host_lane(self.end_stored_taint(&check.host, cleared)).await?;
             return Ok(Some(gate));
         }
         if check.taint.is_none() && !check.cleared {
             return Ok(None);
         }
         let gate = self.host_writes.lock().await;
-        if let Err(error) = self.keep_taint(&check.host, check.taint.clone()).await {
-            self.resync_taint(&check.host).await;
+        let kept = on_host_lane(self.keep_taint(&check.host, check.taint.clone())).await;
+        if let Err(error) = kept {
+            on_host_lane(self.resync_taint(&check.host)).await;
             return Err(error);
         }
         if let Some(cleared) = heartbeat.taint_cleared.as_ref().filter(|_| check.cleared) {
@@ -698,7 +717,8 @@ impl Agents {
         let this = Arc::clone(self);
         let reason = cleared.reason.clone();
         let (named, cleared) = (host.clone(), cleared.clone());
-        let ended = blocking(move || this.store.end_taint(&named, &cleared)).await?;
+        let ending = move || this.store.end_taint(&named, &cleared);
+        let ended = blocking(move || js_state::named(HOST_BINDINGS, ending)).await?;
         if ended.is_some() {
             info!(%host, reason, "the agent's clear ended the taint another server stored");
         }
@@ -716,7 +736,8 @@ impl Agents {
         let this = Arc::clone(self);
         let (change, revision) = blocking(move || {
             let commit = |change| this.store.commit_taint(change, expected.as_ref());
-            let revision = change.as_ref().map_or(Ok(None), commit)?;
+            let write = || change.as_ref().map_or(Ok(None), commit);
+            let revision = js_state::named(HOST_BINDINGS, write)?;
             Ok::<_, io::Error>((change, revision))
         })
         .await?;
@@ -820,10 +841,12 @@ impl Agents {
     pub(crate) async fn save_bindings(self: &Arc<Self>) -> bool {
         let gate = self.host_writes.lock().await;
         let this = Arc::clone(self);
-        let saved = blocking(move || {
+        // On the host lane, as everything under the gate ([`crate::host_lane`]).
+        let saved = on_host_lane(blocking(move || {
             let served = |host: &HostId| this.served(host);
-            this.store.save(|| this.registry.bindings(), &served)
-        })
+            let save = || this.store.save(|| this.registry.bindings(), &served);
+            js_state::named(HOST_BINDINGS, save)
+        }))
         .await;
         // A row another server wrote since this one read it was left as it is: the taint it
         // holds is the registry's from here on, and the binding is written over it by the next

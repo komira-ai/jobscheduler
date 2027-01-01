@@ -241,7 +241,7 @@ def _without_flag(text: String, flag: String) -> String:
     var pieces = text.split("\n")
     for p in range(len(pieces) - 1):
         var line = String(pieces[p])
-        var colon = line.find(":")
+        var colon = line.find(":").or_else(-1)
         if colon >= 0 and String(line[byte=0:colon].strip()) == "flags":
             var kept = List[String]()
             for f in String(line[byte = colon + 1 :]).split():

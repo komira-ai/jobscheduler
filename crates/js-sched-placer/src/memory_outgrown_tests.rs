@@ -1,11 +1,11 @@
 //! A class whose live jobs outgrow everything its ended runs taught it, under
 //! `--placement-curves on` (`memory_room`), on hosts judged by the memory sum
 //! (`docs/design/memory-host-charge.md`, sections 1 and 6): a job on a host is its class's curve
-//! from its own age (at each point the mean by run of the runs still running there, the runs that
-//! had ended left out), and a job that reports
-//! holding more or less than that is its report now, the difference fading over 62 s; a queued job
-//! is tested by its class's curve from age 0. No class-mate raises another job, and no margin or
-//! flat booking caps or lifts anything.
+//! from its own age (at each point the largest, over the lengths the runs reaching it have, of the
+//! mean by run of the runs at least that long, the runs that had ended left out), and a job that
+//! reports holding more than that is its report, held to the end of its curve (one that reports
+//! less is its curve); a queued job is tested by its class's curve from age 0. No class-mate
+//! raises another job, and no margin or flat booking caps or lifts anything.
 //!
 //! The rig is a farm's: one class of Mojo compiles, `sdk_exec`, whose 538 ended runs held at most
 //! 10.8 GiB (a quarter of them about 50 s at 2 GiB, the rest about 700 s peaking at 8.3 to
@@ -17,14 +17,15 @@
 //! - 48 long runs of 704 s, 8 s a point: 512 MiB for 8 s, 4,864 MiB to their 128th second, then
 //!   9,504 MiB to their end, or 10,560 MiB for four of them.
 //!
-//! So a new job of the class is tested at each point of 8 s by the mean by run of the runs still
-//! running there: 512 MiB for its first 8 s, 4,160 MiB to its 56th second (all 64 runs), 4,864 MiB
-//! (the 48 long runs, the short ones having ended) to its 128th, and 9,592 MiB
-//! ((44 x 9,504 + 4 x 10,560) / 48) to its 704th, and it books 12,800 MiB flat. A job 200 s old is
-//! the same 9,592 MiB to its 704th second. Three jobs of the large group run on host
-//! `b`, 364 to 390 s old, and report holding 16 GiB each. Host `a` books 219,119 MiB and its
-//! reading shows 145,781 MiB in use, and its agent reports a 64 GiB swap file and zswap on, as the
-//! rig's capped hosts do.
+//! So a new job of the class is tested at each point of 8 s by the largest of the means by run
+//! over the runs at least as long as each length the runs have there: 512 MiB for its first 8
+//! s, 4,864 MiB to its 128th second (the 48 long runs' mean; the mean of all 64 runs to the
+//! 56th second, 4,160 MiB, is below it, the short runs holding 2,048 MiB), and 9,592 MiB ((44 x
+//! 9,504 + 4 x 10,560) / 48) to its 704th, and it books 12,800 MiB flat. A job 200 s old is the
+//! same 9,592 MiB to its 704th second. Three jobs of the large group run on host `b`, 364 to
+//! 390 s old, and report holding 16 GiB each. Host `a` books 219,119 MiB and its reading shows
+//! 145,781 MiB in use, and its agent reports a 64 GiB swap file and zswap on, as the rig's
+//! capped hosts do.
 //!
 //! The reading is the host's whole memory, and it fades out of the sum over 62 s (the jobs it shows
 //! are in the sum by their own curves), so what limits the burst is the class's curve at the
@@ -35,7 +36,6 @@
 use std::collections::BTreeMap;
 
 use js_jobs::{Booked, JobId, JobRecord};
-use js_sizing::faded;
 
 use super::super::Engine;
 use super::HostCharge;
@@ -81,11 +81,9 @@ const TAIL_MIB: u64 = 9_592;
 /// What a job 200 s old is charged to its 704th second, the long runs' mean there: 9,592 MiB.
 const PEAK_MIB: u64 = 9_592;
 
-/// What a queued job of the class is tested by over its 8th to 56th second: 4,160 MiB.
-const GROWN_MIB: u64 = 4_160;
-
-/// What a queued job of the class is tested by over its 56th to 128th second: 4,864 MiB, the long
-/// runs alone (the short runs have ended).
+/// What a queued job of the class is tested by over its 8th to 128th second: 4,864 MiB, the long
+/// runs' mean there, which is above the mean of all 64 runs to the 56th second (4,160 MiB) because
+/// the longer runs hold more than the short ones.
 const LONG_MIB: u64 = 4_864;
 
 /// The series of a long run, 8 s a point over 704 s: 512 MiB, then 4,864 MiB to 128 s, then
@@ -204,16 +202,12 @@ fn flat() -> u64 {
     memory_of(decided[0].2)
 }
 
-/// `correction` faded to `ms` ahead, as the sum fades it, in bytes.
-fn faded_to(correction: i64, ms: u64) -> u64 {
-    u64::try_from(faded(correction, ms)).unwrap()
-}
-
-/// Asserts the rig: the class books 12,800 MiB flat, as the farm's did, and a new job is tested by
-/// its curve from age 0, with no margin and the flat booking capping none of it: 512 MiB for its
-/// first 8 s, 4,160 MiB to its 56th second, 4,864 MiB to its 128th, 9,592 MiB to its 704th and
-/// nothing after. Catches a rig whose numbers are not the ones the tests here reason from, and a
-/// curve that takes a margin, the flat booking, or the runs that ended as holding 0.
+/// Asserts the rig: the class books 12,800 MiB flat, as the farm's did, and a new job is tested
+/// by its curve from age 0, with no margin and the flat booking capping none of it: 512 MiB for
+/// its first 8 s, 4,864 MiB to its 128th (the long runs' mean, above the 4,160 MiB of all 64
+/// runs to its 56th second), 9,592 MiB to its 704th and nothing after. Catches a rig whose
+/// numbers are not the ones the tests here reason from, and a curve that takes a margin, the
+/// flat booking, or the runs that ended as holding 0.
 #[test]
 fn the_class_is_charged_and_booked_as_on_the_farm() {
     let mut farm = Farm::new(false);
@@ -225,7 +219,7 @@ fn the_class_is_charged_and_booked_as_on_the_farm() {
         0, 7_999, 8_000, 55_999, 56_000, 127_999, 128_000, 703_999, 704_000,
     ];
     let expected = [
-        512, 512, GROWN_MIB, GROWN_MIB, LONG_MIB, LONG_MIB, TAIL_MIB, TAIL_MIB, 0,
+        512, 512, LONG_MIB, LONG_MIB, LONG_MIB, LONG_MIB, TAIL_MIB, TAIL_MIB, 0,
     ];
     assert_eq!(
         ms.map(|ms| fresh.value_at(ms)),
@@ -275,15 +269,18 @@ fn burst(reported: bool) -> Burst {
 /// where the class grows to 9,592 MiB: counted 211,024 MiB, which is 22 times 9,592 MiB with the
 /// reading faded out of the sum there, and new 9,592 MiB, so 220,616 MiB is above the 219,119 MiB
 /// `a` books; it then holds `a`, so the jobs behind it are not tried there); the second walk, with
-/// the 22 started 9 s before and reporting 512 MiB each (their report replacing their figure now,
-/// the reading netted of it, so nothing is counted twice), places none: the job tried fits its 56th
-/// to 128th second beside the 22 (4,864 MiB beside 211,024 MiB) and is refused at its 128th, at
-/// offset 128 000 ms, with the same figures as in the first walk: the 22 are counted at the same
-/// 9,592 MiB whatever their age. The large jobs of the class on `b`, reporting 16 GiB, change none
-/// of it: no class-mate raises another job. Catches a class floor or a margin kept in the sum, the
-/// short runs that had ended counted as 0 beside the long runs still running (30 placed, which
-/// count 287,760 MiB once past the short runs' end), a job charged what a class-mate on another
-/// host reports, and a reading netted of figures its jobs do not hold.
+/// the 22 started 9 s before and reporting 512 MiB each, places none and refuses `new-22` at its
+/// first point, at offset 0: a report below a job's curve leaves the curve, so each of the 22 is
+/// charged its 4,864 MiB (the curve at 9 s old) and not the 512 MiB it reports, 107,008 MiB, and
+/// the reading, risen by the 22 reports (netted of them) leaves the host term at the 145,781 MiB
+/// the reading showed beyond the jobs, which is the whole correction there, so 252,789 MiB is
+/// counted, and with the 512 MiB of the new job's first point is above the 219,119 MiB `a` books.
+/// The large jobs of the class on `b`, reporting 16 GiB, change none of it: no class-mate raises
+/// another job. Catches a class floor or a margin kept in the sum, the short runs that had ended
+/// counted as 0 beside the long runs still running (30 placed, which count 287,760 MiB once past
+/// the short runs' end), a job charged what a class-mate on another host reports, a report below
+/// the curve that lowers the term (157,045 MiB counted at offset 0, and `new-22` refused at its
+/// 128th second as in the first walk), and a reading netted of figures its jobs do not hold.
 #[test]
 fn a_burst_beside_jobs_that_outgrew_their_class_is_tested_by_the_class_s_curve() {
     let (first, second) = burst(true);
@@ -293,11 +290,14 @@ fn a_burst_beside_jobs_that_outgrew_their_class_is_tested_by_the_class_s_curve()
     let counted = u64::try_from(TAKEN).unwrap() * TAIL_MIB * MIB;
     let figures = (job_id("new", TAKEN), counted, TAIL_MIB * MIB, ROOM);
     let found = Some((figures, (128_000, 0)));
-    assert_eq!(first, (placed, found.clone()));
+    assert_eq!(first, (placed, found));
     assert_eq!(counted, 211_024 * MIB);
     assert!(counted + TAIL_MIB * MIB > ROOM);
     assert!(counted + LONG_MIB * MIB <= ROOM);
-    assert_eq!(second, (Vec::new(), found));
+    let counted = (107_008 + 145_781) * MIB;
+    let figures = (job_id("new", TAKEN), counted, 512 * MIB, ROOM);
+    assert_eq!(second, (Vec::new(), Some((figures, (0, i128::from(USED))))));
+    assert!(counted + 512 * MIB > ROOM);
 }
 
 /// Asserts the burst with no report from `b` is charged the same figures as the burst with the
@@ -309,13 +309,14 @@ fn a_burst_is_charged_alike_whether_or_not_class_mates_elsewhere_report() {
 }
 
 /// Asserts the sum the burst leaves on `a`: the 22 jobs, each counted by its curve from age 0
-/// whatever the reading, so at each offset the jobs alone hold 22 times what every run held (512
-/// MiB for 8 s), what the runs still running held (4,160 MiB to 56 s, 4,864 MiB to 128 s) and their
-/// 9,592 MiB to the 704th second, and nothing after; and the reading's 145,781 MiB (`a` runs a job
-/// of nothing that the reading saw, so it counts in full) is the host term beside them, 145,781 MiB
-/// at offset 0 and none from 62 s. Catches a placement counted by any curve but the class's, the
-/// runs' later peak charged from the first second (9,592 MiB at offset 0), a long run's growth
-/// averaged with the short runs that had ended counted 0, and a sum that drops a placement's curve.
+/// whatever the reading, so at each offset the jobs alone hold 22 times what every run held
+/// (512 MiB for 8 s), what the long runs held (4,864 MiB to 128 s, the mean of all 64 runs to
+/// 56 s being below it) and their 9,592 MiB to the 704th second, and nothing after; and the
+/// reading's 145,781 MiB (`a` runs a job of nothing that the reading saw, so it counts in full)
+/// is the host term beside them, 145,781 MiB at offset 0 and none from 62 s. Catches a
+/// placement counted by any curve but the class's, the runs' later peak charged from the first
+/// second (9,592 MiB at offset 0), a long run's growth averaged with the short runs (4,160 MiB
+/// to 56 s), and a sum that drops a placement's curve.
 #[test]
 fn the_jobs_of_the_burst_are_placed_each_charged_its_curve_from_age_0() {
     let mut farm = Farm::new(true);
@@ -331,7 +332,7 @@ fn the_jobs_of_the_burst_are_placed_each_charged_its_curve_from_age_0() {
     let jobs = ms.map(|ms| held.total_at(ms) - u64::try_from(held.correction_at(ms)).unwrap());
     let many = u64::try_from(TAKEN).unwrap();
     let expected = [
-        512, 512, GROWN_MIB, GROWN_MIB, LONG_MIB, LONG_MIB, TAIL_MIB, TAIL_MIB, 0,
+        512, 512, LONG_MIB, LONG_MIB, LONG_MIB, LONG_MIB, TAIL_MIB, TAIL_MIB, 0,
     ];
     assert_eq!(jobs, expected.map(|mib| many * mib * MIB));
     assert_eq!(held.total_at(0), many * 512 * MIB + USED);
@@ -358,76 +359,63 @@ fn charged_at(age_ms: Option<u64>, report: Option<u64>, offsets_ms: &[u64]) -> V
         .collect()
 }
 
-/// Asserts a young job that reports more than its class's curve is its report now, fading to the
-/// curve over 62 s: a job 8 s old reporting 16 GiB is 16 GiB now and, from its curve (4,160 MiB for
-/// 48 s, 4,864 MiB for 72 s, 9,592 MiB for 576 s, nothing after) plus the excess faded. Catches a
-/// report carried at every offset, as if the job outlived its class's runs, or by the share of the
-/// runs still running, and one dropped for the class's curve.
+/// Asserts a young job's term is the larger of its report and its class's curve until the curve
+/// ends: a job 8 s old (the curve is 4,864 MiB for 120 s, 9,592 MiB for 576 s, nothing after)
+/// reporting 16 GiB is 16 GiB at every offset to the 695,999 ms and 0 from 696,000 ms; reporting 8
+/// GiB (8,192 MiB) it is 8,192 MiB to 119,999 ms, then the curve's 9,592 MiB, which is above it,
+/// to 695,999 ms and 0 after; reporting 1 GiB, below the curve, it is the curve. Catches a report
+/// faded away over 62 s, a report added to the curve (16 GiB and 4,864 MiB), a report that lowers
+/// the term below the curve, and a report held past the curve's end.
 #[test]
-fn a_young_job_that_outgrew_its_class_is_its_report_now_fading_to_its_curve() {
+fn a_young_job_that_outgrew_its_class_is_the_larger_of_its_report_and_its_curve() {
     let ms = [0, 20_000, 62_000, 119_999, 120_000, 695_999, 696_000];
+    let long = LONG_MIB * MIB;
+    let tail = TAIL_MIB * MIB;
     let young = charged_at(Some(8_000), Some(LARGE), &ms);
-    let excess = i64::try_from(LARGE - GROWN_MIB * MIB).unwrap();
-    let at_20 = GROWN_MIB * MIB + faded_to(excess, 20_000);
-    let curve = [
-        LARGE,
-        at_20,
-        LONG_MIB * MIB,
-        LONG_MIB * MIB,
-        TAIL_MIB * MIB,
-        TAIL_MIB * MIB,
-        0,
-    ];
-    assert_eq!(young, curve);
+    assert_eq!(young, [LARGE, LARGE, LARGE, LARGE, LARGE, LARGE, 0]);
+    let between = charged_at(Some(8_000), Some(8 * GIB), &ms);
+    let held = 8 * GIB;
+    assert_eq!(between, [held, held, held, held, tail, tail, 0]);
+    let small = charged_at(Some(8_000), Some(GIB), &ms);
+    assert_eq!(small, [long, long, long, long, tail, tail, 0]);
 }
 
-/// Asserts a job in its tail that reports more than its class's curve is its report now, fading to
-/// the curve: a job 200 s old reporting 16 GiB is 16 GiB now and the long runs' 9,592 MiB plus the
-/// excess faded to the 504th second, where they end, and nothing after; the 1 GiB it reports beside
-/// 9,592 MiB lowers it the same way (1 GiB now, 9,592 MiB less the shortfall faded after). Catches a
-/// report that lifts a job only at age 0, a curve held to the flat booking, and a correction that
-/// ends too early or too late.
+/// Asserts a job in its tail is the larger of its report and the curve of the runs that reached its
+/// age, to the curve's end: a job 200 s old reporting 16 GiB is 16 GiB to the 503,999 ms (the 504th
+/// second is where the long runs end) and nothing from 504,000 ms; reporting 1 GiB, below the
+/// long runs' 9,592 MiB, it is 9,592 MiB, not 1 GiB, at every offset to the same end. Catches a
+/// report that lifts a job only at age 0 or fades away, a report that lowers a job below its curve,
+/// a curve held to the flat booking, and a figure that ends too early or too late.
 #[test]
-fn a_job_in_its_tail_is_its_report_now_fading_to_the_curve_of_the_runs_that_reached_its_age() {
+fn a_job_in_its_tail_is_its_report_or_its_curve_whichever_is_larger_to_the_curve_s_end() {
     let ms = [0, 20_000, 62_000, 503_999, 504_000];
     let peak = PEAK_MIB * MIB;
-    let over = i64::try_from(LARGE - peak).unwrap();
     let old = charged_at(Some(200_000), Some(LARGE), &ms);
-    assert_eq!(old, [LARGE, peak + faded_to(over, 20_000), peak, peak, 0]);
-    let under = i64::try_from(peak - GIB).unwrap();
+    assert_eq!(old, [LARGE, LARGE, LARGE, LARGE, 0]);
     let small = charged_at(Some(200_000), Some(GIB), &ms);
-    let lowered = i64::try_from(peak).unwrap() + faded(-under, 20_000);
-    let lowered = u64::try_from(lowered).unwrap();
-    assert_eq!(small, [GIB, lowered, peak, peak, 0]);
+    assert_eq!(small, [peak, peak, peak, peak, 0]);
 }
 
-/// Asserts a job that has outlived every kept run of its class is its report now when it has one,
-/// fading to its class's flat figure (the mean of its last 32 peaks, 5,908 MiB: 12 runs of 9,504,
-/// four of 10,560 and 16 of 2,048 MiB, not the 12,800 MiB it books), and the flat figure for as
-/// long as it runs when it reports nothing: at 62 s and after, the report faded away, it is still
-/// 5,908 MiB. Catches an outlived job charged nothing once 62 s have passed, its booking, or a
-/// report that stops where its class's runs stopped.
+/// Asserts a job that has outlived every kept run of its class is the larger of its report and its
+/// class's flat figure (the mean of its last 32 peaks, 5,908 MiB: 12 runs of 9,504, four of 10,560
+/// and 16 of 2,048 MiB, not the 12,800 MiB it books) for as long as it runs: reporting 16 GiB it is
+/// 16 GiB at every offset, at 62 s and after as at 0; reporting 1 GiB, or nothing, it is 5,908 MiB.
+/// Catches an outlived job whose report fades to its flat figure after 62 s, charged nothing, its
+/// booking, or a report that stops where its class's runs stopped.
 #[test]
-fn a_job_that_outlived_every_run_is_its_report_or_its_flat_figure_for_life() {
+fn a_job_that_outlived_every_run_is_the_larger_of_its_report_and_its_flat_figure_for_life() {
     let ms = [0, 20_000, 61_999, 62_000, 1 << 40];
     let flat = 5_908 * MIB;
-    let over = i64::try_from(LARGE - flat).unwrap();
-    let reported = charged_at(Some(710_000), Some(LARGE), &ms);
-    let expected = [
-        LARGE,
-        flat + faded_to(over, 20_000),
-        flat + faded_to(over, 61_999),
-        flat,
-        flat,
-    ];
-    assert_eq!(reported, expected);
+    assert_eq!(charged_at(Some(710_000), Some(LARGE), &ms), [LARGE; 5]);
+    assert_eq!(charged_at(Some(710_000), Some(GIB), &ms), [flat; 5]);
     assert_eq!(charged_at(Some(710_000), None, &ms), [flat; 5]);
 }
 
 /// Asserts a class-mate's report raises no other job: two jobs 200 s old on `a`, one reporting
 /// 16 GiB and one reporting nothing, are 16,384 MiB now and 9,592 MiB (its class's curve) from the
-/// same age; the second is 9,592 MiB to its 504th second and nothing after. Catches a class floor
-/// that raises every job of a class to its largest live report.
+/// same age; the first is 16,384 MiB to its 504th second and nothing after, the second 9,592 MiB
+/// to the same end. Catches a class floor that raises every job of a class to its largest live
+/// report.
 #[test]
 fn a_class_mate_that_reports_more_raises_no_other_job() {
     let mut farm = Farm::new(true);
@@ -447,6 +435,8 @@ fn a_class_mate_that_reports_more_raises_no_other_job() {
     let held = farm.charge_now(&booked);
     let at = |name: &str, ms: u64| held.job_at(&JobId::parse(name).unwrap(), ms).unwrap();
     assert_eq!(at("two", 0), LARGE);
+    assert_eq!(at("two", 503_999), LARGE);
+    assert_eq!(at("two", 504_000), 0);
     assert_eq!(at("one", 0), PEAK_MIB * MIB);
     assert_eq!(at("one", 503_999), PEAK_MIB * MIB);
     assert_eq!(at("one", 504_000), 0);

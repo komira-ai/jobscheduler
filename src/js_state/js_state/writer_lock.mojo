@@ -20,7 +20,7 @@
 # =============================================================================
 
 from .sqlite.error import SqliteError
-from .sqlite.guard import StoreLock
+from .sqlite.`guard` import StoreLock
 
 
 struct LockRefused(Copyable, Movable, Equatable, Writable):

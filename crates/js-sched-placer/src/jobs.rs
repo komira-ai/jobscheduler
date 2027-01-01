@@ -481,6 +481,8 @@ impl Engine {
         let placed = js_sched::walk_on(&order, &mut walked, &mut walk);
         let ends = std::mem::take(&mut walk.ends);
         let holders = std::mem::take(&mut walk.holders);
+        #[cfg(any(test, feature = "test-support"))]
+        self.note_walk_end(&walked.held, &holders);
         self.sched.drop_matches();
         self.end_curve_walk();
         let end = WalkEnd::of(began, walked, (&walkers, &ends), holders);
@@ -707,6 +709,9 @@ impl SchedPlacer {
         };
         let (live, queued, marks) = (&tables.live, &tables.queued, &tables.marks);
         let (store_now, oldest) = super::jobs_oldest::read(jobs, tables);
+        // The classes of every job queued or live are in use, whether this pass walks it or not,
+        // before the jobs freed teach their classes (`crate::sizes`).
+        self.engine().sizes().retain_in_use(queued, live);
         self.learn_freed(jobs, live);
         let now = self.now();
         let ready = placeable(queued, live, hosts.open, now);

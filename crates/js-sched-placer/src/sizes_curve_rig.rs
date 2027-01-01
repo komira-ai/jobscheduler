@@ -194,6 +194,24 @@ pub(crate) fn failed_of(tables: &Tables, id: &str, spec: JobSpec) -> JobRecord {
     )
 }
 
+/// A run of the spec `spec` recorded as `id` and freed in `tables` that its client cancelled after
+/// `secs` seconds, having held `peak` bytes at most and swapped `swap` bytes (`None`: no swap
+/// reported), with a core of CPU time a second and no series.
+pub(crate) fn cancelled_of(
+    tables: &Tables,
+    (id, spec): (&str, JobSpec),
+    (peak, swap, secs): (u64, Option<u64>, u64),
+) -> JobRecord {
+    let mut output = output(peak, Duration::from_secs(secs));
+    output.usage.as_mut().unwrap().peak_swap_bytes = swap;
+    let end = JobEnd::Cancelled {
+        exit_code: None,
+        output,
+    };
+    let wall = Duration::from_secs(secs);
+    ran_for(tables, (id, None), spec, booked(2000, 4 * GIB), end, wall)
+}
+
 /// A successful run of `class` recorded as `id` and freed in `tables`, of ten seconds, that
 /// peaked at `peak` bytes and recorded no series: its class keeps the peak among its memory
 /// samples and keeps no memory run.

@@ -252,6 +252,7 @@ pub(crate) fn job(
             .collect(),
         layered_rootfs: layered,
         vm_mounts: vm_mounted,
+        vm_image: vm.as_ref().map(|vm| vm.image.clone()),
         mount_providers,
     };
     let command = Some(spec.command.clone()).filter(|command| !command.is_empty());

@@ -11,8 +11,9 @@
 #
 # komira's `HttpServer` cannot serve a request over TLS and cannot send a cut
 # or a missing answer, so this server is its own: non-blocking, stepped by one
-# thread. `ask` runs one call of an `HttpApi` on a second thread (the client
-# blocks its thread) while the first steps the server, then joins both, as
+# thread. `serve` runs a `ServerLeg` (the calls of a test; `ask` makes one call of an
+# `HttpApi`) on a second thread (the client blocks its thread) while the first
+# steps the server, then joins both, as
 # komira's own duet tests do. A server that gets no request ends the wait
 # after 120 s of idle steps, so a client that never started fails the test
 # instead of hanging it.
@@ -223,7 +224,7 @@ def _parse(head: String, body: List[UInt8]) -> Seen:
         seen.target = String(first[1])
     for i in range(1, len(lines)):
         var line = String(lines[i])
-        var colon = line.find(":")
+        var colon = line.find(":").or_else(-1)
         if colon < 0:
             continue
         seen.names.append(String(line[byte=0:colon]).lower())
@@ -446,6 +447,13 @@ struct CannedServer(Movable):
         or a terminate) on a second thread while this thread serves it, and
         returns what the call got."""
         var leg = _Leg(api.copy(), call, id.copy())
+        self.serve(leg)
+        return leg.take()
+
+    def serve[L: ServerLeg](mut self, mut leg: L) raises:
+        """Runs `leg` on a second thread while this thread serves it, and joins
+        both before it returns: the client half of a test that talks to this
+        server."""
         var flag = _Stop()
         # SAFETY: `self`, `leg` and `flag` live in this frame past the
         # `fork_join` below, which joins both threads before it returns;
@@ -455,7 +463,15 @@ struct CannedServer(Movable):
         fork_join(duet, 2)
         _ = duet^
         self._conns = List[ArcPointer[_Conn]]()
-        return leg.take()
+
+
+trait ServerLeg(Movable):
+    """The client half of a test of a `CannedServer`: what runs on the second
+    thread while the first serves."""
+
+    def run(mut self) raises:
+        """Makes the calls of the test."""
+        ...
 
 
 struct _Stop(Movable):
@@ -465,8 +481,8 @@ struct _Stop(Movable):
         self.stop = AtomicI64(Int64(0))
 
 
-struct _Leg(Movable):
-    """The client half: one call."""
+struct _Leg(ServerLeg):
+    """The client half of `ask`: one call."""
 
     var api: HttpApi
     var call: Call
@@ -498,18 +514,18 @@ struct _Leg(Movable):
             self.asked.error = Optional[ApiError](e^)
 
 
-struct _Duet[so: MutOrigin, lo: MutOrigin, fo: MutOrigin](ForkJoinBody):
-    # SAFETY: the pointers are built in `CannedServer.ask` from its `mut self`
+struct _Duet[L: ServerLeg, so: MutOrigin, lo: MutOrigin, fo: MutOrigin](ForkJoinBody):
+    # SAFETY: the pointers are built in `CannedServer.serve` from its `mut self`
     # and locals, and the `fork_join` that runs both threads returns inside
-    # that frame; see `ask` for which thread uses which.
+    # that frame; see `serve` for which thread uses which.
     var server: Pointer[CannedServer, Self.so]
-    var leg: Pointer[_Leg, Self.lo]
+    var leg: Pointer[Self.L, Self.lo]
     var flag: Pointer[_Stop, Self.fo]
 
     def __init__(
         out self,
         server: Pointer[CannedServer, Self.so],
-        leg: Pointer[_Leg, Self.lo],
+        leg: Pointer[Self.L, Self.lo],
         flag: Pointer[_Stop, Self.fo],
     ):
         self.server = server

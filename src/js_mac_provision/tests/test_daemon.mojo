@@ -38,7 +38,7 @@ from js_mac_provision.daemon import (
 
 
 def _has(text: String, part: String) -> Bool:
-    return text.find(part) >= 0
+    return text.find(part).or_else(-1) >= 0
 
 
 def _agent() -> Daemon:
@@ -48,11 +48,11 @@ def _agent() -> Daemon:
 def _number_of_files(text: String, key: String) -> Optional[Int]:
     """The `NumberOfFiles` integer of the `key` dictionary of the plist `text`, or empty when the plist sets none."""
     var start = "\t<key>" + key + "</key>\n\t<dict>\n\t\t<key>NumberOfFiles</key>\n\t\t<integer>"
-    var at = text.find(start)
+    var at = text.find(start).or_else(-1)
     if at < 0:
         return None
     var rest = String(text[byte = at + start.byte_length() :])
-    var end = rest.find("</integer>")
+    var end = rest.find("</integer>").or_else(-1)
     if end < 0:
         return None
     var after = String(rest[byte = end + 10 :])
@@ -72,11 +72,11 @@ def _number_of_files(text: String, key: String) -> Optional[Int]:
 def _nice(text: String) -> Optional[Int]:
     """The integer of the top-level `Nice` key of the plist `text`, or empty when it sets none."""
     var start = "\n\t<key>Nice</key>\n\t<integer>"
-    var at = text.find(start)
+    var at = text.find(start).or_else(-1)
     if at < 0:
         return None
     var rest = String(text[byte = at + start.byte_length() :])
-    var end = rest.find("</integer>\n")
+    var end = rest.find("</integer>\n").or_else(-1)
     if end < 0:
         return None
     var digits = String(rest[byte=0:end])

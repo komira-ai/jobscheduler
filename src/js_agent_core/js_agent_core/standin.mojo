@@ -122,7 +122,7 @@ def _content_length(head: String) -> Int:
     var lines = head.split("\r\n")
     for line in lines:
         var text = String(line)
-        var colon = text.find(":")
+        var colon = text.find(":").or_else(-1)
         if colon > 0 and String(text[byte=0:colon]).lower() == "content-length":
             try:
                 return Int(String(text[byte = colon + 1 : text.byte_length()]).strip())
@@ -138,11 +138,11 @@ def _read_request(mut conn: TlsConnection) raises -> Tuple[String, String]:
     var wanted = -1
     for _ in range(_SPIN_CAP):
         if head_end < 0:
-            head_end = got.find("\r\n\r\n")
+            head_end = got.find("\r\n\r\n").or_else(-1)
             if head_end >= 0:
                 wanted = head_end + 4 + _content_length(String(got[byte=0:head_end]))
         if wanted >= 0 and got.byte_length() >= wanted:
-            var request_line = String(got[byte = 0 : got.find("\r\n")])
+            var request_line = String(got[byte = 0 : got.find("\r\n").or_else(-1)])
             var parts = request_line.split(" ")
             var path = String(parts[1]) if len(parts) > 1 else String()
             return (path^, String(got[byte = head_end + 4 : wanted]))

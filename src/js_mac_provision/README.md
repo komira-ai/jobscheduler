@@ -30,5 +30,5 @@ var uids = UidRange.new(701, 1)
 var endpoints = List[Endpoint]()
 endpoints.append(Endpoint.parse("192.0.2.10:443"))
 var rules = render(uids, endpoints, anchor)
-assert_true(rules.find("pass out quick inet proto tcp from any to 192.0.2.10 port 443 user 701 keep state") >= 0)
+assert_true(rules.find("pass out quick inet proto tcp from any to 192.0.2.10 port 443 user 701 keep state").or_else(-1) >= 0)
 ```

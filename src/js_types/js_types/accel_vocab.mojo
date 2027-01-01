@@ -457,7 +457,7 @@ struct Interconnect(Copyable, Movable, Equatable, Comparable, Writable):
         """The interconnect written `kind>=size`. Raises
         `AccelError.BadInterconnect` when `text` is not a kind, `>=` and a
         whole number."""
-        var at = text.find(">=")
+        var at = text.find(">=").or_else(-1)
         if at < 0:
             raise AccelError.BadInterconnect(text.copy())
         var size = parse_unsigned(String(text[byte = at + 2 :]), UInt64(UInt32.MAX))
@@ -713,7 +713,7 @@ def vendor_of(model: Model) -> Vendor:
     if row:
         return Vendor(_unchecked=row.value().vendor)
     var text = model.as_str()
-    var dash = text.find("-")
+    var dash = text.find("-").or_else(-1)
     if dash >= 0:
         try:
             return Vendor.parse(String(text[byte=0:dash]))

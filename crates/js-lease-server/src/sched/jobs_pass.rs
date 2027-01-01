@@ -43,6 +43,7 @@ use super::engine::jobs::{JobHosts, JobStarts, PassMetrics};
 use crate::agents::Agents;
 use crate::held_beat::Wakes;
 use crate::metrics::{PassJobs, PassSink, PlacementPass as Pass};
+use crate::store::names::PLACEMENT;
 
 /// The [`JobStarts`] of the server's pass: a start is built from the job table on the host's
 /// heartbeat, or by its dispatch poll, so a placement wakes the host's heartbeat and the
@@ -111,7 +112,7 @@ impl Agents {
     /// ([`crate::poller::Poller::answer_owed`]).
     pub(crate) fn place_jobs(&self) -> Vec<(HostId, JobId)> {
         self.poller.answer_owed();
-        self.pass_over_queue(Pass::Always)
+        js_state::named(PLACEMENT, || self.pass_over_queue(Pass::Always))
     }
 
     /// The pass the placement poller runs for a submit's or a heartbeat's poke:
@@ -124,7 +125,7 @@ impl Agents {
     /// hosts are read from the rows and the registry first either way, so a changed row brings
     /// the pass back.
     pub(crate) fn place_jobs_if_changed(&self) -> Vec<(HostId, JobId)> {
-        self.pass_over_queue(Pass::IfChanged)
+        js_state::named(PLACEMENT, || self.pass_over_queue(Pass::IfChanged))
     }
 
     /// Tells the placer of the job a submit just recorded, `inserted`, so that the next pass

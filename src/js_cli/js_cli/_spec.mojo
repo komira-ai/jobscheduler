@@ -180,7 +180,7 @@ def exit_status_rows(more: List[List[String]]) -> String:
 def first_sentence(doc: String) -> String:
     """The doc up to and including the first `.` that a space follows, or all
     of it, without trailing white space."""
-    var at = doc.find(". ")
+    var at = doc.find(". ").or_else(-1)
     if at < 0:
         return String(doc.rstrip())
     return String(doc[byte=0 : at + 1])

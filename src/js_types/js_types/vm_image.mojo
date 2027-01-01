@@ -124,7 +124,7 @@ struct VmImage(Copyable, Movable, Equatable, Comparable, Writable):
         """The reference `text`. Raises `VmImageError` naming what is missing
         or malformed; never a byte of the text. The first `@sha256:` splits
         name from digest."""
-        var at = text.find(_DIGEST_PREFIX)
+        var at = text.find(_DIGEST_PREFIX).or_else(-1)
         if at < 0:
             raise VmImageError.NoDigest
         var hex = _part(text, at + _DIGEST_PREFIX.byte_length(), text.byte_length())

@@ -136,7 +136,8 @@ def _freed_ids(rig: _Rig) raises -> List[String]:
     for n in range(1200):
         var text = String(1199 - n)
         while text.byte_length() < 4:
-            text = "0" + text
+            var joined = "0" + text
+            text = joined^
         out.append(_freed(rig, "f-" + text).as_str())
     return out^
 

@@ -1,5 +1,5 @@
 //! `release blackbox-package`: the address, digest and size of a release's linux-amd64 package
-//! whose files are as published, and each refusal, by its full message.
+//! and of its server tarball whose files are as published, and each refusal, by its full message.
 
 use std::path::Path;
 
@@ -17,24 +17,33 @@ const PACKAGE: &str = "js-agent_1.2.3_amd64.deb";
 const URL: &str =
     "https://github.com/komira-ai/jobscheduler/releases/download/v1.2.3/js-agent_1.2.3_amd64.deb";
 
+const TARBALL: &str = "js-lease-server-1.2.3-x86_64-unknown-linux-musl.tar.gz";
+const TARBALL_URL: &str = "https://github.com/komira-ai/jobscheduler/releases/download/v1.2.3/js-lease-server-1.2.3-x86_64-unknown-linux-musl.tar.gz";
+
 /// The package's bytes in these tests.
 const BYTES: &[u8] = b"!<arch>\ndebian-binary...";
+
+/// The server tarball's bytes in these tests.
+const TARBALL_BYTES: &[u8] = b"\x1f\x8bserver tarball bytes";
 
 /// A scratch directory of its own for one test.
 fn scratch(name: &str) -> TestDir {
     TestDir::under(std::env::temp_dir(), name)
 }
 
-/// `dir` laid out as `publish` leaves `dist`: the amd64 and the arm64 package and a `SHA256SUMS`
-/// over both (the amd64 one in binary mode), as `sha256sum` writes it.
+/// `dir` laid out as `publish` leaves `dist`: the amd64 and the arm64 package, the server tarball
+/// and a `SHA256SUMS` over all three (the amd64 package and the tarball in binary mode), as
+/// `sha256sum` writes it.
 fn lay_out(dir: &Path) {
     let other = "js-agent_1.2.3_arm64.deb";
     std::fs::write(dir.join(PACKAGE), BYTES).expect("package");
     std::fs::write(dir.join(other), b"arm64").expect("other package");
+    std::fs::write(dir.join(TARBALL), TARBALL_BYTES).expect("tarball");
     let sums = format!(
-        "{}  {other}\n{} *{PACKAGE}\n",
+        "{}  {other}\n{} *{PACKAGE}\n{} *{TARBALL}\n",
         sha256_hex(b"arm64"),
-        sha256_hex(BYTES)
+        sha256_hex(BYTES),
+        sha256_hex(TARBALL_BYTES)
     );
     std::fs::write(dir.join(SUMS), sums).expect("sums");
 }
@@ -49,8 +58,9 @@ fn args(dir: &Path, output: Option<PathBuf>) -> PackageArgs {
 }
 
 /// Asserts that a release laid out as published gives the release's address of its amd64
-/// package under the tag `v1.2.3`, the package's SHA-256 and its size in bytes (not the arm64
-/// package's), and appends exactly those three lines to `--output` after what it held.
+/// package and of its server tarball under the tag `v1.2.3`, each one's SHA-256 and its size in
+/// bytes (not the arm64 package's), and appends exactly those six lines to `--output` after what
+/// it held.
 #[test]
 fn a_published_release_gives_the_amd64_package_address_digest_and_size() {
     let dir = scratch("blackbox-package-ok");
@@ -59,9 +69,11 @@ fn a_published_release_gives_the_amd64_package_address_digest_and_size() {
     std::fs::write(&output, "earlier=kept\n").expect("output");
     let lines = run(&args(&dir, Some(output.clone()))).expect("the package");
     let want = format!(
-        "url={URL}\nsha256={}\nsize={}",
+        "url={URL}\nsha256={}\nsize={}\nlease_server_url={TARBALL_URL}\nlease_server_sha256={}\nlease_server_size={}",
         sha256_hex(BYTES),
-        BYTES.len()
+        BYTES.len(),
+        sha256_hex(TARBALL_BYTES),
+        TARBALL_BYTES.len()
     );
     assert_eq!(lines, want);
     assert_eq!(
@@ -121,7 +133,7 @@ fn the_package_is_held_to_the_sums() {
                 let sums = std::fs::read_to_string(d.join(SUMS)).expect("sums");
                 std::fs::write(d.join(SUMS), format!("{sums}not a sum\n")).expect("sums");
             }),
-            "SHA256SUMS line 3 is not `<sha256>  <name>`: \"not a sum\"".to_owned(),
+            "SHA256SUMS line 4 is not `<sha256>  <name>`: \"not a sum\"".to_owned(),
         ),
         (
             "unlisted",
@@ -177,4 +189,54 @@ fn an_output_that_cannot_be_written_is_an_error() {
         matches!(&e, Error::Release(crate::release::Error::Io { path, .. }) if *path == dir.display().to_string()),
         "{e}"
     );
+}
+
+/// Asserts that a release whose server tarball is not as published (unlisted, listed twice, other
+/// bytes than the listed ones, or missing) is refused by the full message and that nothing is
+/// appended: the package alone, with no server, never reaches `--output`.
+#[test]
+fn a_release_whose_server_tarball_is_not_as_published_writes_neither_value() {
+    let cases: Vec<(&str, Change, String)> = vec![
+        (
+            "tarball-unlisted",
+            Box::new(|d: &Path| {
+                let sums = format!("{} *{PACKAGE}\n", sha256_hex(BYTES));
+                std::fs::write(d.join(SUMS), sums).expect("sums");
+            }),
+            format!("SHA256SUMS lists {TARBALL} 0 times, not once"),
+        ),
+        (
+            "tarball-twice",
+            Box::new(|d: &Path| {
+                let sums = std::fs::read_to_string(d.join(SUMS)).expect("sums");
+                let line = format!("{} *{TARBALL}\n", sha256_hex(TARBALL_BYTES));
+                std::fs::write(d.join(SUMS), format!("{sums}{line}")).expect("sums");
+            }),
+            format!("SHA256SUMS lists {TARBALL} 2 times, not once"),
+        ),
+        (
+            "tarball-other-bytes",
+            Box::new(|d: &Path| std::fs::write(d.join(TARBALL), b"other").expect("tarball")),
+            format!(
+                "{TARBALL} has sha256 {}, not the {} SHA256SUMS lists",
+                sha256_hex(b"other"),
+                sha256_hex(TARBALL_BYTES)
+            ),
+        ),
+        (
+            "tarball-missing",
+            Box::new(|d: &Path| std::fs::remove_file(d.join(TARBALL)).expect("rm")),
+            format!("{TARBALL}: No such file or directory (os error 2)"),
+        ),
+    ];
+    for (name, change, says) in cases {
+        let dir = scratch(&format!("blackbox-package-{name}"));
+        lay_out(&dir);
+        change(&dir);
+        let output = dir.join("github-output");
+        let e = run(&args(&dir, Some(output.clone()))).expect_err(name);
+        let shown = e.to_string().replace(&format!("{}/", dir.display()), "");
+        assert_eq!(shown, says, "{name}");
+        assert!(!output.exists(), "{name}");
+    }
 }

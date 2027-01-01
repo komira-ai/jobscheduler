@@ -34,6 +34,23 @@ flate2.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 
+[dev-dependencies]
+# The phase of the host rows the runs tests write (`NodeHello.phase`).
+js-agent-wire = { path = "../js-agent-wire" }
+# The placement replay (tests/placement): the job tables on the in-memory fake, which the
+# placer's own pass places the runs from.
+js-jobs = { path = "../js-jobs", features = ["test-support"] }
+# The placement replay tells the placer of its hosts and their readings as the registry does
+# (`Placer`).
+js-registry = { path = "../js-registry" }
+# The placement replay's engine settings: the backfill, the load settings and the memory share.
+js-sched = { path = "../js-sched" }
+# The placement replay reads what the placer's walks held, backfilled and charged
+# (`SchedPlacer::last_walk`, `SchedPlacer::memory_terms`).
+js-sched-placer = { path = "../js-sched-placer", features = ["test-support"] }
+# The in-memory fake store and its clock, for the placement replay.
+js-state = { path = "../js-state", features = ["test-support"] }
+
 [lints]
 workspace = true
 

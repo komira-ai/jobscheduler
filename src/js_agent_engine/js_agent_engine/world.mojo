@@ -28,7 +28,8 @@ def _hex64(n: Int) -> String:
     var out = String()
     var rest = n
     while rest > 0:
-        out = String(digits[byte = rest % 16 : rest % 16 + 1]) + out
+        var joined = String(digits[byte = rest % 16 : rest % 16 + 1]) + out
+        out = joined^
         rest //= 16
     return "0" * (64 - out.byte_length()) + out
 
@@ -260,7 +261,7 @@ struct _World(Movable):
     def create(mut self, args: List[String]) -> String:
         var labels = TextMap()
         for pair in _values(args, "--label"):
-            var at = pair.find("=")
+            var at = pair.find("=").or_else(-1)
             if at >= 0:
                 _ = labels.insert(String(pair[byte=0:at]), String(pair[byte = at + 1 :]))
         var names = _values(args, "--name")
@@ -325,7 +326,7 @@ struct _World(Movable):
                 out.driver = String(item[byte=14:])
             elif item.startswith("volume-opt="):
                 var pair = String(item[byte=11:])
-                var at = pair.find("=")
+                var at = pair.find("=").or_else(-1)
                 _ = out.options.insert(String(pair[byte=0:at]), String(pair[byte = at + 1 :]))
         return out^
 
@@ -429,7 +430,7 @@ struct _World(Movable):
         for c in self.containers:
             var ok = True
             for filter in wanted:
-                var at = filter.find("=")
+                var at = filter.find("=").or_else(-1)
                 var key = String(filter[byte=0:at]) if at >= 0 else String()
                 var rest = String(filter[byte = at + 1 :]) if at >= 0 else String()
                 if key == "id":
@@ -437,7 +438,7 @@ struct _World(Movable):
                 elif key == "name":
                     ok = ok and _name_matches(rest, c.name)
                 elif key == "label":
-                    var eq = rest.find("=")
+                    var eq = rest.find("=").or_else(-1)
                     if eq >= 0:
                         var held = c.labels.get(String(rest[byte=0:eq]))
                         ok = ok and Bool(held) and held.value() == String(rest[byte = eq + 1 :])

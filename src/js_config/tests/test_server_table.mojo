@@ -159,7 +159,7 @@ def test_a_ttl_key_is_an_unknown_key() raises:
             said.startswith("server." + keys[i] + ": unknown field; " + known),
             said,
         )
-        var list = String(said[byte = said.find(known) :])
+        var list = String(said[byte = said.find(known).or_else(-1) :])
         assert_false("ttl" in list, said)
 
 
@@ -440,8 +440,7 @@ def test_every_limit_and_duration_has_its_default() raises:
     assert_false(Bool(s.max_spend_per_day_total))
     assert_false(Bool(s.max_spend_per_month_total))
     assert_false(Bool(s.max_spend_since_go_total))
-    assert_false(Bool(s.alert_webhook_url))
-    assert_equal(s.alert_repeat_after, UInt64(3600000))
+    assert_false(Bool(s.alerts))
     assert_equal(s.job_retention, UInt64(604800000))
     assert_equal(s.job_feed_retention, UInt64(100000))
     assert_equal(s.job_allocation_retention, UInt64(1209600000))

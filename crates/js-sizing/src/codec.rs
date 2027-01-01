@@ -5,9 +5,15 @@
 //! record (without it) still decodes, with no run's peak measured, so its key books the
 //! median of its means. The same summary always encodes to the same bytes; anything that
 //! is not exactly such a record decodes to `None` and the key starts cold.
+//!
+//! A summary's lower bounds (`LowerBounds`) are a record of their own, so that a summary record
+//! stays the version 3 record a build before them reads: one version byte (1), the bounds' run
+//! count, the 32 slots of their ring and an FNV-1a checksum, all little-endian. A summary with no
+//! bound in its ring has no such record; one that does not decode, or holds no bound, gives the
+//! summary none.
 
 use crate::key::{Basis, Day};
-use crate::summary::{MAX_DAY, MAX_SAMPLES, RAISE_ONLY_DAYS, Summary};
+use crate::summary::{LowerBounds, MAX_DAY, MAX_SAMPLES, RAISE_ONLY_DAYS, Summary};
 
 const VERSION: u8 = 3;
 const SLOTS: usize = 9;
@@ -39,6 +45,12 @@ const LEN_V1: usize = 1
     + 8 * DAYS
     + 4 * RING
     + 8;
+
+/// The version of a lower bounds record.
+const BOUNDS_VERSION: u8 = 1;
+
+/// The length of a lower bounds record: version, bound_runs, bound_ring, checksum.
+pub(crate) const BOUNDS_LEN: usize = 1 + 8 + 8 * RING + 8;
 
 pub(crate) fn checksum(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
@@ -112,6 +124,48 @@ impl Summary {
         }
         out.extend_from_slice(&checksum(&out).to_le_bytes());
         out
+    }
+
+    /// The stored form of the summary's lower bounds ([`Summary::memory_lower_bound`]), apart
+    /// from its own ([`Summary::encode`]): `BOUNDS_LEN` bytes, deterministic; `None` when no run
+    /// of its ring gave a bound, which has no record.
+    #[must_use]
+    pub fn encode_bounds(&self) -> Option<Vec<u8>> {
+        let bounds = self.bounds.as_ref()?;
+        let mut out = Vec::with_capacity(BOUNDS_LEN);
+        out.push(BOUNDS_VERSION);
+        out.extend_from_slice(&bounds.runs.to_le_bytes());
+        for bound in bounds.ring {
+            out.extend_from_slice(&bound.to_le_bytes());
+        }
+        out.extend_from_slice(&checksum(&out).to_le_bytes());
+        Some(out)
+    }
+
+    /// The summary with the lower bounds stored in `bytes` ([`Summary::encode_bounds`]) in place
+    /// of its own, or `None` if they are not exactly one valid record: wrong length, unknown
+    /// version, bad checksum, more runs than a summary may count or no bound.
+    #[must_use]
+    pub fn with_bounds(&self, bytes: &[u8]) -> Option<Self> {
+        if bytes.len() != BOUNDS_LEN {
+            return None;
+        }
+        let mut reader = Reader { bytes, at: 0 };
+        let version = reader.u8();
+        let runs = reader.u64();
+        let mut ring = [0; RING];
+        for bound in &mut ring {
+            *bound = reader.u64();
+        }
+        let stored = reader.u64();
+        let sound = version == BOUNDS_VERSION
+            && runs <= MAX_SAMPLES
+            && ring.iter().any(|bound| *bound > 0)
+            && stored == checksum(&bytes[..BOUNDS_LEN - 8]);
+        sound.then(|| Self {
+            bounds: Some(Box::new(LowerBounds { ring, runs })),
+            ..self.clone()
+        })
     }
 
     /// The summary stored in `bytes`, or `None` if they are not exactly one valid
@@ -188,6 +242,7 @@ impl Summary {
             chunk_max,
             chunk_held,
             ring,
+            bounds: None,
             day_stamp,
             day_max,
             cpu_n,

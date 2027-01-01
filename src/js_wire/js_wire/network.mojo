@@ -125,7 +125,7 @@ struct PortRange(ImplicitlyCopyable, Copyable, Movable, Equatable, Writable):
         """`N` (one port) or `LO-HI`, each a decimal number from 1 to 65535
         with no sign, space or other character, and `LO` not above `HI`; none
         for anything else."""
-        var dash = text.find("-")
+        var dash = text.find("-").or_else(-1)
         var lo_text = text.copy()
         var hi_text = text.copy()
         if dash >= 0:

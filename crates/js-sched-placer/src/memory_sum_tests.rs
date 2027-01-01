@@ -1,7 +1,7 @@
 //! The memory sum's terms (`docs/design/memory-host-charge.md`): what each live job adds to its
 //! host's sum (its class's curve read from the age it is at, or its flat figure for as long as it
-//! runs when its classes have kept no run or it has outlived every run, corrected by its own fresh
-//! report), what
+//! runs when its classes have kept no run or it has outlived every run, held at least at its own
+//! fresh report until its curve ends), what
 //! the host's reading adds beside them, and what a queued job is tested by from age 0
 //! ([`Engine::queued_memory`]). They are read from the sum a walk keeps of a host with a fresh
 //! reading (the rig's capped hosts). Every walk is a whole walk over open hosts at a farm time the
@@ -29,10 +29,10 @@ use crate::sizes::curve_rig::{booking, memory_run_at, peak_run, queued_of, run_b
 use crate::sizes::{Curves, JobSizes, MeanKeys};
 
 /// The farm time of the walks, in milliseconds: two half-lives.
-const NOW_MS: u64 = 2 * HALF_LIFE_MS;
+pub(super) const NOW_MS: u64 = 2 * HALF_LIFE_MS;
 
 const MIB: u64 = 1 << 20;
-const GIB: u64 = 1 << 30;
+pub(super) const GIB: u64 = 1 << 30;
 
 /// The memory of the scheduler's hosts: enough for every booking of the tests.
 const BIG: u64 = 256 * GIB;
@@ -42,7 +42,7 @@ const ROOM: u64 = 20 * GIB;
 
 /// An engine in mode `curves` over hosts `a` and `b` of [`BIG`] each, whose agents report it as
 /// their jobs' cap, with host `a` named for memory.
-fn world(curves: Curves) -> (Engine, Tables) {
+pub(super) fn world(curves: Curves) -> (Engine, Tables) {
     let settings = Settings {
         curves,
         ..Settings::default()
@@ -62,7 +62,7 @@ fn world(curves: Curves) -> (Engine, Tables) {
 /// `every` seconds a point, ending at `end_ms` on the clock of the history (the run is made in a
 /// store of its own, so that its end is exactly `end_ms` whatever the runs before it did). The
 /// shared store `tables` is moved on to `end_ms`.
-fn teach(
+pub(super) fn teach(
     engine: &mut Engine,
     tables: &Tables,
     (id, class): (&str, &str),
@@ -81,7 +81,7 @@ fn teach(
 /// one before and the last a second before [`NOW_MS`]: the runs end within one step of the
 /// weight's decay (a 64th of the half-life, 337.5 s), so they all weigh the same and a figure
 /// that is a mean of the runs is the plain mean.
-fn teach_all(engine: &mut Engine, tables: &Tables, class: &str, series: &[Vec<u32>]) {
+pub(super) fn teach_all(engine: &mut Engine, tables: &Tables, class: &str, series: &[Vec<u32>]) {
     let count = u64::try_from(series.len()).unwrap();
     for (n, points) in series.iter().enumerate() {
         let id = format!("{class}-{n}");
@@ -91,13 +91,13 @@ fn teach_all(engine: &mut Engine, tables: &Tables, class: &str, series: &[Vec<u3
 }
 
 /// `secs` one-second points of `mib`.
-fn held(secs: usize, mib: u32) -> Vec<u32> {
+pub(super) fn held(secs: usize, mib: u32) -> Vec<u32> {
     vec![mib; secs]
 }
 
 /// The job `name` booking `flat` of memory, live on `on` as the pass holds it: of the class of
 /// `class` (`None`: it named its memory) and `age_ms` old at [`NOW_MS`]. What it books.
-fn live(
+pub(super) fn live(
     engine: &mut Engine,
     (on, name): (&str, &str),
     (class, flat): (Option<&JobRecord>, u64),
@@ -130,7 +130,7 @@ fn live(
 }
 
 /// Host `on` is heard at `at_ms` with a reading that shows `used` bytes in use.
-fn hear(engine: &mut Engine, on: &str, used: u64, at_ms: u64) {
+pub(super) fn hear(engine: &mut Engine, on: &str, used: u64, at_ms: u64) {
     let reading = NodeLoad {
         seq: at_ms,
         mono_usec: at_ms * 1_000,
@@ -141,7 +141,7 @@ fn hear(engine: &mut Engine, on: &str, used: u64, at_ms: u64) {
 }
 
 /// Host `on`'s agent reports, 1 s before [`NOW_MS`], that each of `jobs` holds its bytes.
-fn report(engine: &mut Engine, on: &str, jobs: &[(&str, u64)]) {
+pub(super) fn report(engine: &mut Engine, on: &str, jobs: &[(&str, u64)]) {
     let held: BTreeMap<String, u64> = jobs
         .iter()
         .map(|(job, bytes)| ((*job).to_owned(), *bytes))
@@ -172,13 +172,13 @@ fn walk(engine: &mut Engine, queued: &[JobRecord]) {
 }
 
 /// Walks no job over `a` and `b` at [`NOW_MS`], to build their sums: the sum of host `on`.
-fn sum_of(engine: &mut Engine, on: &str) -> HostCharge {
+pub(super) fn sum_of(engine: &mut Engine, on: &str) -> HostCharge {
     walk(engine, &[]);
     engine.remaining.charges.get(&host(on)).cloned().unwrap()
 }
 
 /// What `job`'s term in `charge` is at each of `offsets_ms` ahead.
-fn term_of(charge: &HostCharge, job: &str, offsets_ms: &[u64]) -> Vec<u64> {
+pub(super) fn term_of(charge: &HostCharge, job: &str, offsets_ms: &[u64]) -> Vec<u64> {
     let job = JobId::parse(job).unwrap();
     let at = |ms: &u64| charge.job_at(&job, *ms).unwrap();
     offsets_ms.iter().map(at).collect()
@@ -197,7 +197,7 @@ fn named(tables: &Tables, id: &str, memory: u64) -> JobRecord {
 
 /// A walk of `queued` over host `a` alone, held to `limit`, at [`NOW_MS`]: each placement as
 /// `job@host`.
-fn place(engine: &mut Engine, queued: &[JobRecord], limit: u64) -> Vec<String> {
+pub(super) fn place(engine: &mut Engine, queued: &[JobRecord], limit: u64) -> Vec<String> {
     let offer = OpenHost {
         capacity: Some(Capacity {
             cpu_millis: 88_000,
@@ -262,8 +262,9 @@ fn two_running_jobs_are_charged_exactly_their_curves_at_their_own_ages() {
 /// Asserts a class-mate's higher report does not raise another job's term: the class `steady` holds
 /// 1 GiB for 20 s in each of its four runs; a job of it 10 s old runs on `a`, and one 200 s old
 /// (past every run) runs on `b` and reports holding 50 GiB. The job on `a` is 1 GiB for 10 s and
-/// nothing after; the job on `b` is its own report, 50 GiB, now. Catches a class live floor, which
-/// would charge the job on `a` the 50 GiB.
+/// nothing after; the job on `b` is its own report, 50 GiB, now and for its life (its flat figure
+/// is below the report). Catches a class live floor, which would charge the job on `a` the 50 GiB,
+/// and a report of a job past every run faded away after 62 s.
 #[test]
 fn a_class_mate_s_higher_report_does_not_raise_another_job_s_term() {
     let (mut engine, tables) = world(Curves::Shadow);
@@ -277,21 +278,25 @@ fn a_class_mate_s_higher_report_does_not_raise_another_job_s_term() {
     let on_a = sum_of(&mut engine, "a");
     assert_eq!(term_of(&on_a, "young", &[0, 9_999, 10_000]), [GIB, GIB, 0]);
     let on_b = sum_of(&mut engine, "b");
-    assert_eq!(term_of(&on_b, "old", &[0]), [50 * GIB]);
+    assert_eq!(
+        term_of(&on_b, "old", &[0, 62_000, 10_000_000_000]),
+        [50 * GIB; 3]
+    );
 }
 
-/// Asserts a job's fresh report replaces its figure now and fades over 62 s, above or below its
-/// curve: four runs of `flat` hold 1000 MiB for 60 s, and a job of it 10 s old (1000 MiB for 50 s)
-/// reports 1100 MiB. Its term is 1100 MiB now and 1000 MiB plus the 100 MiB faded after, the
-/// correction outliving the curve's end at 50 s until 62 s; a report of 900 MiB lowers it the same
-/// way (900 MiB now, 1000 MiB less 100 MiB faded after). The host term is the reading less the
-/// reports, so the sum at offset 0 is the reading in each case. Catches a report not taken
-/// (1000 MiB), one carried as a floor under the curve (the larger of the two, so a lower report
-/// changes nothing), a margin, which would charge 1328 MiB whatever it reports, and a report that
-/// does not fade.
+/// Asserts a job's fresh report is a floor under its term until its curve ends, and never lowers
+/// it: four runs of `flat` hold 1000 MiB for 60 s, and a job of it 10 s old (1000 MiB for 50 s)
+/// reports 1100 MiB. Its term is 1100 MiB at every offset before its curve ends at 50 s and nothing
+/// from 50 s (at 20 s, just before 50 s, at 50 s, just before 62 s and at 62 s); a report of 900
+/// MiB leaves the curve, 1000 MiB for 50 s and nothing after. The host term is the reading
+/// (2 GiB) less the reports, so the sum at offset 0 is the reading with the report of 1100 MiB and
+/// 100 MiB more with the report of 900 MiB, whose term is its curve. Catches a report not taken
+/// (1000 MiB), a report that lowers the term (900 MiB now), a report faded away over 62 s, a report
+/// held past the curve's end (1100 MiB at 50 s), a report added to the curve (2100 MiB), and a
+/// margin, which would charge 1328 MiB whatever it reports.
 #[test]
-fn a_job_s_report_replaces_its_figure_now_and_fades_over_62_s() {
-    let corrected = |bytes: u64| {
+fn a_job_s_report_is_a_floor_under_its_term_until_its_curve_ends() {
+    let reported = |bytes: u64| {
         let (mut engine, tables) = world(Curves::Shadow);
         teach_all(&mut engine, &tables, "flat", &vec![held(60, 1000); 4]);
         let model = queued_of(&tables, "flat-model", "flat");
@@ -303,38 +308,23 @@ fn a_job_s_report_replaces_its_figure_now_and_fades_over_62_s() {
         let at = [0, 2_000, 20_000, 49_999, 50_000, 61_999, 62_000];
         (term_of(&held, "above", &at), held.total_at(0))
     };
-    let owed = |ms: u64, delta: i64| {
-        u64::try_from(i64::try_from(mib(1000)).unwrap() + faded(delta, ms)).unwrap()
-    };
-    let plus = i64::try_from(mib(100)).unwrap();
-    let (terms, total) = corrected(mib(1100));
-    let expected = [
-        mib(1100),
-        owed(2_000, plus),
-        owed(20_000, plus),
-        owed(49_999, plus),
-        u64::try_from(faded(plus, 50_000)).unwrap(),
-        u64::try_from(faded(plus, 61_999)).unwrap(),
-        0,
-    ];
-    assert_eq!(terms, expected);
+    let (terms, total) = reported(mib(1100));
+    assert_eq!(terms, [1100, 1100, 1100, 1100, 0, 0, 0].map(mib));
     assert_eq!(total, 2 * GIB);
-    let (terms, total) = corrected(mib(900));
-    assert_eq!(terms[0], mib(900));
-    assert_eq!(terms[1], owed(2_000, -plus));
-    assert_eq!(terms[3], owed(49_999, -plus));
-    assert_eq!(terms[6], 0);
-    assert_eq!(total, 2 * GIB);
+    let (terms, total) = reported(mib(900));
+    assert_eq!(terms, [1000, 1000, 1000, 1000, 0, 0, 0].map(mib));
+    assert_eq!(total, 2 * GIB + mib(100));
 }
 
-/// Asserts a report is a correction of the curve: two runs of `mixed` hold 1 GiB for 20 s and two
-/// for 60 s, and a job of it 10 s old reports 3 GiB. Its term is the 3 GiB now, then its curve
-/// (1 GiB to the last run's end at its age 60 s: the runs still running hold 1 GiB at every point)
-/// plus the 2 GiB faded, and nothing from 62 s. Catches a report charged as the larger of the
-/// report and the curve, a curve diluted by the ended runs once the 20 s runs end (512 MiB), and a
-/// report charged at every offset.
+/// Asserts a report is held for the whole of the curve's run and is not added to the curve: two
+/// runs of `mixed` hold 1 GiB for 20 s and two for 60 s, and a job of it 10 s old reports 3 GiB. Its
+/// term is the 3 GiB at every offset up to its curve's end at 50 s (the runs still running hold
+/// 1 GiB at every point, to the last run's end at its age 60 s) and nothing from 50 s. Catches a
+/// report faded toward the curve (3 GiB falling to 1 GiB), a report added to the curve (4 GiB), a
+/// report held past the curve's end, and a curve diluted by the ended runs once the 20 s runs end
+/// (512 MiB, under the report).
 #[test]
-fn a_report_is_a_correction_of_the_curve_not_a_floor_under_it() {
+fn a_report_above_the_curve_is_held_to_the_curve_s_end_not_added_to_it() {
     let (mut engine, tables) = world(Curves::Shadow);
     let (short, long) = (held(20, 1024), held(60, 1024));
     let series = [short.clone(), long.clone(), short, long];
@@ -350,17 +340,8 @@ fn a_report_is_a_correction_of_the_curve_not_a_floor_under_it() {
     hear(&mut engine, "a", 3 * GIB, NOW_MS - 1_000);
     hear(&mut engine, "b", GIB, NOW_MS - 1_000);
     let held = sum_of(&mut engine, "a");
-    let two = i64::try_from(2 * GIB).unwrap();
-    let after = |ms: u64, curve: u64| curve + u64::try_from(faded(two, ms)).unwrap();
     let at = [0, 9_999, 10_000, 49_999, 50_000, 62_000];
-    let expected = [
-        3 * GIB,
-        after(9_999, GIB),
-        after(10_000, GIB),
-        after(49_999, GIB),
-        after(50_000, 0),
-        0,
-    ];
+    let expected = [3 * GIB, 3 * GIB, 3 * GIB, 3 * GIB, 0, 0];
     assert_eq!(term_of(&held, "holder", &at), expected);
 }
 
@@ -421,13 +402,14 @@ fn an_ended_run_is_left_out_of_the_points_past_its_end() {
     assert_eq!(term_of(&older, "ends-old", &at), [1200, 1200, 0].map(mib));
 }
 
-/// Asserts a class with no kept run is its flat figure for as long as the job runs: the class
-/// `plain` records no memory series, so it keeps no memory run, and its three runs peaked at 1, 2
-/// and 6 GiB. A job of it is charged their mean, 3 GiB, from now to the end of its life (at 0, just
-/// before 62 s and at 62 s), not its flat booking (7.5 GiB), a percentile of the peaks, a margin, a
-/// cold figure or nothing once 62 s have passed. Catches each of those.
+/// Asserts a class with no kept run whose runs measured their peaks is the most they measured for
+/// as long as the job runs: the class `plain` records no memory series, so it keeps no memory run,
+/// and its three runs peaked at 1, 2 and 6 GiB. A job of it is charged the largest, 6 GiB, from now
+/// to the end of its life (at 0, just before 62 s and at 62 s), not their mean (3 GiB), its flat
+/// booking (7.5 GiB), a margin on the peak, a cold figure or nothing once 62 s have passed. Catches
+/// each of those.
 #[test]
-fn a_class_with_no_kept_run_is_the_mean_of_its_peaks_for_its_life() {
+fn a_class_with_no_kept_run_is_the_most_of_its_peaks_for_its_life() {
     let (mut engine, tables) = world(Curves::Shadow);
     for (n, peak) in [GIB, 2 * GIB, 6 * GIB].into_iter().enumerate() {
         let job = peak_run(&tables, (&format!("plain-{n}"), "plain"), peak);
@@ -448,14 +430,15 @@ fn a_class_with_no_kept_run_is_the_mean_of_its_peaks_for_its_life() {
     hear(&mut engine, "b", GIB, NOW_MS - 1_000);
     let held = sum_of(&mut engine, "a");
     let at = [0, 61_999, 62_000, 10_000_000_000];
-    assert_eq!(term_of(&held, "plain-run", &at), [3 * GIB; 4]);
+    assert_eq!(term_of(&held, "plain-run", &at), [6 * GIB; 4]);
 }
 
 /// Asserts a key never seen takes the server's cold memory for its life: nothing was taught, so the
 /// class `fresh`, its client and any fallback have no sample, and a job of it 10 s old on `a`,
 /// booked at the cold memory (4 GiB), is charged 4 GiB for as long as it runs, while a class-mate
-/// 200 s old on `b` reports holding 10 GiB and is charged its own report. Catches a class live
-/// floor (10 GiB on `a`) and a figure other than the cold memory.
+/// 200 s old on `b` reports holding 10 GiB and is charged its own report, above its 4 GiB, for its
+/// life. Catches a class live floor (10 GiB on `a`), a figure other than the cold memory, and a
+/// report faded back to the 4 GiB after 62 s.
 #[test]
 fn a_key_never_seen_takes_cold_memory_bytes_for_its_life() {
     let (mut engine, tables) = world(Curves::Shadow);
@@ -479,21 +462,21 @@ fn a_key_never_seen_takes_cold_memory_bytes_for_its_life() {
     let at = [0, 61_999, 62_000, 10_000_000_000];
     assert_eq!(term_of(&on_a, "fresh-young", &at), [4 * GIB; 4]);
     let on_b = sum_of(&mut engine, "b");
-    assert_eq!(term_of(&on_b, "fresh-old", &[0]), [10 * GIB]);
+    assert_eq!(term_of(&on_b, "fresh-old", &at), [10 * GIB; 4]);
 }
 
 /// Asserts what the sum holds beside the jobs' curves and what a job past every kept run is
 /// charged: on `a`, a job of `short` (four runs of 1 GiB for 20 s) 50 s old has outlived them and
-/// reports 1536 MiB, so it is its flat figure, 1 GiB, corrected to its report now; a job that named
-/// 4 GiB and started a minute before the walk is 4 GiB for its life, corrected to its 5 GiB report
-/// now; a job of `short` that started at the walk is its curve, 1 GiB for 20 s, and is not in the
+/// reports 1536 MiB, so it is its report, above its flat figure of 1 GiB, for its life; a job that
+/// named 4 GiB and started a minute before the walk is its 5 GiB report, above its 4 GiB, for its
+/// life; a job of `short` that started at the walk is its curve, 1 GiB for 20 s, and is not in the
 /// reading. The reading shows 10 GiB: the host term is what it shows beyond what the jobs it saw
 /// are predicted to hold now (1536 MiB and 5 GiB), 3.5 GiB, and the sum at offset 0 is the reading
-/// and the unseen job's 1 GiB: 11 GiB. At 62 s the reports and the reading have faded and only the
-/// named job's 4 GiB and the job past every run's flat 1 GiB are left, for good (5 GiB). A job past
-/// every run with no report is its flat figure (1 GiB) for its life on `b`. Catches a job past its
-/// runs charged nothing or only for 62 s, a named job that ends, a reading netted of a figure other
-/// than what the jobs are predicted to hold, and a job started since the reading netted from it.
+/// and the unseen job's 1 GiB: 11 GiB. At 62 s the reading has faded and the two reports are left
+/// for good, 1536 MiB and 5 GiB (6.5 GiB). A job past every run with no report is its flat figure
+/// (1 GiB) for its life on `b`. Catches a job past its runs charged nothing or only for 62 s, a
+/// named job that ends, a report faded away after 62 s (5 GiB), a reading netted of a figure other
+/// than what the jobs hold now, and a job started since the reading netted from it.
 #[test]
 fn the_sum_holds_the_host_term_and_jobs_without_a_curve() {
     let (mut engine, tables) = world(Curves::Shadow);
@@ -517,10 +500,12 @@ fn the_sum_holds_the_host_term_and_jobs_without_a_curve() {
     let plain = i64::try_from(512 * MIB + GIB + 7 * GIB / 2).unwrap();
     assert_eq!(held.correction_at(0), plain);
     assert_eq!(term_of(&held, "past", &[0]), [1536 * MIB]);
+    assert_eq!(term_of(&held, "past", &[62_000, 1 << 40]), [1536 * MIB; 2]);
     assert_eq!(term_of(&held, "named", &[0]), [5 * GIB]);
+    assert_eq!(term_of(&held, "named", &[62_000, 1 << 40]), [5 * GIB; 2]);
     assert_eq!(term_of(&held, "new", &[0, 19_999, 20_000]), [GIB, GIB, 0]);
-    assert_eq!(held.total_at(62_000), 5 * GIB);
-    assert_eq!(held.total_at(1 << 40), 5 * GIB);
+    assert_eq!(held.total_at(62_000), 13 * GIB / 2);
+    assert_eq!(held.total_at(1 << 40), 13 * GIB / 2);
     let on_b = sum_of(&mut engine, "b");
     let at = [0, 61_999, 62_000, 10_000_000_000];
     assert_eq!(at.map(|ms| on_b.total_at(ms)), [GIB; 4]);
@@ -758,20 +743,20 @@ fn a_job_that_names_all_the_room_is_placed_on_a_host_whose_reading_saw_no_job() 
     );
 }
 
-/// Asserts a job's own report still corrects its term when the host's reading saw no job: on `a`,
+/// Asserts a job's own report still raises its term when the host's reading saw no job: on `a`,
 /// read at 4 GiB a second before the walk, a job that names 1 GiB started at the walk (after the
-/// reading) and its agent reports it holding 3 GiB. Its term now is the report, 3 GiB, the
-/// correction now is its +2 GiB, and the sum now is those 3 GiB: the reading, which saw no job,
-/// adds nothing. Catches a reading that saw no job counted on top of the jobs (7 GiB), and a
-/// report dropped with the host term (1 GiB).
+/// reading) and its agent reports it holding 3 GiB. Its term is the report, 3 GiB, now and for its
+/// life, the correction now is its +2 GiB, and the sum now is those 3 GiB: the reading, which saw
+/// no job, adds nothing. Catches a reading that saw no job counted on top of the jobs (7 GiB), a
+/// report dropped with the host term (1 GiB), and a report faded back to the 1 GiB after 62 s.
 #[test]
-fn a_job_s_report_corrects_its_term_when_the_reading_saw_no_job() {
+fn a_job_s_report_raises_its_term_when_the_reading_saw_no_job() {
     let (mut engine, _) = world(Curves::On);
     live(&mut engine, ("a", "late"), (None, GIB), 0);
     report(&mut engine, "a", &[("late", 3 * GIB)]);
     hear(&mut engine, "a", 4 * GIB, NOW_MS - 1_000);
     let held = sum_of(&mut engine, "a");
-    assert_eq!(term_of(&held, "late", &[0]), [3 * GIB]);
+    assert_eq!(term_of(&held, "late", &[0, 62_000, 1 << 40]), [3 * GIB; 3]);
     let plus = i64::try_from(2 * GIB).unwrap();
     assert_eq!(held.correction_at(0), plus);
     assert_eq!(held.total_at(0), 3 * GIB);
@@ -798,4 +783,77 @@ fn a_reading_that_saw_a_job_keeps_all_it_shows_beyond_the_jobs() {
         let expected = (!fits).then_some((5 * GIB, gib * GIB, ROOM));
         assert_eq!(figures, expected, "{gib} GiB");
     }
+}
+
+/// Teaches the class `young` as the black-box placer test teaches its young class: nine runs of
+/// 2 s at 1 GiB and one of 40 s at 46.5 GiB (47,616 MiB), a second a point.
+fn teach_young(engine: &mut Engine, tables: &Tables) {
+    let mut series = vec![held(2, 1_024); 9];
+    series.push(held(40, 47_616));
+    teach_all(engine, tables, "young", &series);
+}
+
+/// `running` jobs of `young` 39 s old live on `a`, which a reading shows holding their 46.5 GiB
+/// each, and a queued job of `young`, walked over `a` held to `limit`: the placements.
+fn young_beside(running: u64, limit: u64) -> (Engine, Vec<String>) {
+    let (mut engine, tables) = world(Curves::On);
+    teach_young(&mut engine, &tables);
+    let model = queued_of(&tables, "young-model", "young");
+    for n in 0..running {
+        let name = format!("young-old-{n}");
+        live(&mut engine, ("a", &name), (Some(&model), 8 * GIB), 39_000);
+    }
+    hear(&mut engine, "a", running * mib(47_616), NOW_MS - 1_000);
+    let queued = [queued_of(&tables, "young-new", "young")];
+    let placed = place(&mut engine, &queued, limit);
+    (engine, placed)
+}
+
+/// Asserts a queued job of a class of nine short small runs and one long large one (the black-box
+/// placer test's young class) is booked the long run's 47,616 MiB from its first second to its
+/// 40th, and nothing after: the long run is the only run that reaches its later seconds. Catches
+/// the mean of the ten runs at its first two seconds (5,683.2 MiB), the term that let a host hold
+/// six such jobs.
+#[test]
+fn a_young_job_of_short_small_and_long_large_runs_is_booked_the_long_run_from_its_first_second() {
+    let (mut engine, tables) = world(Curves::On);
+    teach_young(&mut engine, &tables);
+    hear(&mut engine, "a", GIB, NOW_MS - 1_000);
+    hear(&mut engine, "b", GIB, NOW_MS - 1_000);
+    walk(&mut engine, &[]);
+    let queued = queued_of(&tables, "young-new", "young");
+    let booked = engine.queued_memory(&queued, 8 * GIB, at(NOW_MS));
+    let at = [0, 999, 1_000, 1_999, 2_000, 39_999, 40_000];
+    let want = [47_616, 47_616, 47_616, 47_616, 47_616, 47_616, 0].map(mib);
+    assert_eq!(at.map(|ms| booked.value_at(ms)), want);
+    assert_eq!(booked.end_ms(), 40_000);
+}
+
+/// Asserts a host of 256 GiB running five young jobs whose long runs end in 1 s refuses a sixth
+/// as `memory-curve` at its first second, with the five jobs' 232.5 GiB counted and its 46.5 GiB
+/// new: six would hold 279 GiB until the five end. Catches the young job booked the ten runs'
+/// mean at its first two seconds, which fits beside the five (238 GiB) and places it.
+#[test]
+fn a_host_running_five_young_jobs_that_end_in_a_second_refuses_a_sixth() {
+    let (mut engine, placed) = young_beside(5, 256 * GIB);
+    assert!(placed.is_empty(), "{placed:?}");
+    let refused = engine.take_refused();
+    let (job, refusal) = refused
+        .latest(&host("a"), RefusalKind::MemoryCurve)
+        .unwrap();
+    assert_eq!(job.to_string(), "young-new");
+    let figures = (refusal.counted, refusal.new, refusal.limit);
+    assert_eq!(figures, (5 * mib(47_616), mib(47_616), 256 * GIB));
+}
+
+/// Asserts a young job is placed beside four on a host held to five long runs exactly (5 x 47,616
+/// MiB) and refused on one held to a MiB less: its booking is the long run's figure, with
+/// nothing added and nothing taken off. Catches a margin on the booking (refused at the exact
+/// limit) and a booking below the long run (placed a MiB under it).
+#[test]
+fn a_young_job_is_placed_where_the_long_runs_fit_exactly_and_refused_a_mib_short() {
+    let (_, placed) = young_beside(4, 5 * mib(47_616));
+    assert_eq!(placed, ["young-new@a"]);
+    let (_, placed) = young_beside(4, 5 * mib(47_616) - MIB);
+    assert!(placed.is_empty(), "{placed:?}");
 }

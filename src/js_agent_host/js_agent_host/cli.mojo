@@ -388,7 +388,7 @@ def _long_names(args: List[String]) -> List[String]:
             continue
         if word.byte_length() == 2:
             break
-        var eq = word.find("=")
+        var eq = word.find("=").or_else(-1)
         var attached = eq >= 0
         var name = String(word[byte=2:]) if not attached else String(
             word[byte=2:eq]

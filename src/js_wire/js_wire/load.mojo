@@ -93,7 +93,7 @@ def lease_parts(text: String) -> Optional[LeaseParts]:
     else. This is the only parser of a lease id on the wire."""
     if text.byte_length() > MAX_LEASE_REF_LEN:
         return None
-    var dash = text.find("-")
+    var dash = text.find("-").or_else(-1)
     if dash < 0:
         return None
     var term = _canonical_u64(String(text[byte=0:dash]))

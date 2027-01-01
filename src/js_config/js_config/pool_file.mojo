@@ -259,7 +259,7 @@ def _locate(
             i, _chars_before(bytes, v) + 1, _chars(_slice(line, v, stop))
         )
     for i in range(len(src.lines)):
-        var at = src.lines[i].find(key)
+        var at = src.lines[i].find(key).or_else(-1)
         if at >= 0:
             var bytes = src.lines[i].as_bytes()
             return _Spot(i, _chars_before(bytes, at) + 1, _chars(key))

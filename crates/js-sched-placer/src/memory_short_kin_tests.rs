@@ -79,7 +79,7 @@ const TAKEN: [&str; 10] = [
 ];
 
 /// The first age no finished run of the target reached, in points of the kind's 16 s: the longest
-/// ended at 104 s, so it is in the mean of the point from 96 s to 112 s.
+/// ended at 104 s, so it is in the point from 96 s to 112 s, which holds the kind's figure too.
 const PAST_TARGET_MS: u64 = 112_000;
 
 /// The offset the kind's long runs ended at: 88 points of 16 s.
@@ -128,10 +128,14 @@ fn queued(tables: &Tables, test: &str) -> JobRecord {
 
 /// Asserts the walk that offers `skylake-9` the ten compiles it took places the seven that fit it
 /// by what their kind's long runs held (7 x 13,202 MiB beside the 117,890 MiB of the host's other
-/// jobs is 210,304 MiB of 218,052) and refuses the eighth as `memory-curve` 112 s ahead, where the
-/// kind's curve is its long runs alone; the host is then held for it, and the last two wait. Catches a job of a new action counted 0 from the 104th
-/// second on, where its target's short runs end, which placed all ten: the host's jobs then held
-/// 131,210 MiB more than their curves said, and its swap filled.
+/// jobs is 210,304 MiB of 218,052) and refuses the eighth as `memory-curve` 96 s ahead, in the
+/// point from 96 s to 112 s, where the target's runs end (104 s) and the kind's curve takes up:
+/// the kind's memory at a point is the largest mean over the runs that go on past it, which at
+/// every point is its six long runs alone (13,202 MiB; the target's five short runs are in the
+/// kind too, but only lower a mean that takes them in), so the point holds 13,202 MiB all through.
+/// The host is then held for it, and the last two wait. Catches a job of a new action counted 0
+/// from the 104th second on, where its target's short runs end, which placed all ten: the host's
+/// jobs then held 131,210 MiB more than their curves said, and its swap filled.
 #[test]
 fn a_host_stops_taking_new_actions_whose_kind_outlasts_their_targets_short_runs() {
     let (mut engine, tables) = farm();
@@ -153,7 +157,7 @@ fn a_host_stops_taking_new_actions_whose_kind_outlasts_their_targets_short_runs(
     let long = u64::from(LONG_MIB) * MIB;
     let figures = (TAKEN[7].to_owned(), OTHERS + 7 * long, long, ROOM);
     let refused = memory_refusal_at(&mut engine, "skylake-9");
-    assert_eq!(refused, Some((figures, (112_000, 0))));
+    assert_eq!(refused, Some((figures, (96_000, 0))));
 }
 
 /// Asserts a compile of a new action is charged the same at an age before it is placed, just

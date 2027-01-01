@@ -42,8 +42,23 @@ from http_core.transport.kernel_tcp import KernelTcpConnector
 from .api import LambdaApi
 from .error import ApiError, cut
 from .key import ApiKey
-from .model import Instance, InstanceId, InstanceTypeOffer
-from .wire import error_parts, instances as read_instances, one_instance, offers as read_offers, terminate_body, terminated
+from .model import FirewallRuleset, Instance, InstanceId, InstanceTypeOffer, LaunchRequest, SshKey
+from .wire import (
+    error_parts,
+    instances as read_instances,
+    key_body,
+    keys,
+    launch_body,
+    launched,
+    offers as read_offers,
+    one_instance,
+    one_key,
+    one_ruleset,
+    ruleset_body,
+    rulesets,
+    terminate_body,
+    terminated,
+)
 
 comptime _API: StaticString = "/api/v1"
 # The most of an answer that is read.
@@ -174,7 +189,7 @@ def _groups(text: String) -> Optional[List[Int]]:
     var parts = text.split(":")
     for i in range(len(parts)):
         var part = String(parts[i])
-        if i == len(parts) - 1 and part.find(".") >= 0:
+        if i == len(parts) - 1 and part.find(".").or_else(-1) >= 0:
             var v4 = _v4(part)
             if not v4:
                 return None
@@ -222,7 +237,7 @@ def _loopback(authority: String) -> Bool:
     or `::1`. A name is not one, nor is `0.0.0.0`."""
     var bytes = authority.as_bytes()
     if len(bytes) > 0 and bytes[0] == 0x5B:
-        var close = authority.find("]")
+        var close = authority.find("]").or_else(-1)
         if close < 0 or close + 1 >= len(bytes) or bytes[close + 1] != 0x3A:
             return False
         if not _port(String(authority[byte = close + 2 : authority.byte_length()])):
@@ -236,7 +251,7 @@ def _loopback(authority: String) -> Bool:
         return _is_v6_loopback(authority)
     var host = authority
     if colons == 1:
-        var at = authority.find(":")
+        var at = authority.find(":").or_else(-1)
         if not _port(String(authority[byte = at + 1 : authority.byte_length()])):
             return False
         host = String(authority[byte=0:at])
@@ -294,7 +309,7 @@ def _ca_reason(path: String, text: String) -> String:
     (`TlsTrust: <path> cannot be read: <why>` or `TlsTrust: <path>: no
     certificate found`), as the words that follow `<path>: `."""
     var read = String(" cannot be read: ")
-    var at = text.find(read)
+    var at = text.find(read).or_else(-1)
     if at >= 0:
         return String(text[byte = at + read.byte_length() : text.byte_length()])
     if text.endswith(": no certificate found"):
@@ -463,3 +478,24 @@ struct HttpApi(LambdaApi, Copyable, Movable, Writable):
     def terminate(self, id: InstanceId) raises ApiError -> List[InstanceId]:
         """`POST /api/v1/instance-operations/terminate` of one instance."""
         return terminated(self._send("/instance-operations/terminate", Optional[String](terminate_body(id))))
+
+    def launch(self, request: LaunchRequest) raises ApiError -> List[InstanceId]:
+        """`POST /api/v1/instance-operations/launch`: the ids the answer lists."""
+        return launched(self._send("/instance-operations/launch", Optional[String](launch_body(request))))
+
+    def list_firewall_rulesets(self) raises ApiError -> List[FirewallRuleset]:
+        """`GET /api/v1/firewall-rulesets`."""
+        return rulesets(self._send("/firewall-rulesets", None))
+
+    def create_firewall_ruleset(self, region: String, name: String) raises ApiError -> FirewallRuleset:
+        """`POST /api/v1/firewall-rulesets` of a ruleset with no rules."""
+        return one_ruleset(self._send("/firewall-rulesets", Optional[String](ruleset_body(region, name))))
+
+    def list_ssh_keys(self) raises ApiError -> List[SshKey]:
+        """`GET /api/v1/ssh-keys`."""
+        return keys(self._send("/ssh-keys", None))
+
+    def create_ssh_key(self, name: String) raises ApiError -> SshKey:
+        """`POST /api/v1/ssh-keys` of a name alone, which has the API make the
+        pair."""
+        return one_key(self._send("/ssh-keys", Optional[String](key_body(name))))

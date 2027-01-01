@@ -386,7 +386,7 @@ def _is_unit_stem(name: String) -> Bool:
     """Lower-case letters, digits and `-`, starting with a letter, at most 40 characters: what a systemd unit name's
     stem is made of here."""
     var bytes = name.as_bytes()
-    if len(bytes) == 0 or len(bytes) > 40 or name.endswith("-") or name.find("--") >= 0:
+    if len(bytes) == 0 or len(bytes) > 40 or name.endswith("-") or name.find("--").or_else(-1) >= 0:
         return False
     if not is_ascii_lower(bytes[0]):
         return False

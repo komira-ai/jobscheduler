@@ -28,7 +28,7 @@ from js_sched.admission.counters import (
     Prediction,
     fit_minutes_of,
 )
-from js_sched.admission.guard import Resource, RunsLeft, ShapeGuard
+from js_sched.admission.`guard` import Resource, RunsLeft, ShapeGuard
 from js_sched.admission.ledger import WorkerLoad
 from js_sched.admission.profile import MIN_RUNS, Choice, Profile
 from js_sched.admission.totals import Ended

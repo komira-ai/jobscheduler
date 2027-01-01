@@ -82,6 +82,7 @@ use crate::job_loss::{self, Observe, RowRead, Seen};
 use crate::job_store::ServerJobs;
 use crate::job_whole;
 use crate::metrics::MetricsSink;
+use crate::store::names::{self, DUTY_CLAIM, FORGET_SILENT, HISTORY_TRIM};
 use crate::store_health::{FailureKind, Pass};
 
 /// The periodic duty of the job pass ([`run`]), as the servers claim it ([`js_jobs::JobStore::claim_duty`]).
@@ -223,7 +224,8 @@ impl Agents {
         // commits. The others leave it, having learnt that the store answers. Every server reads
         // a host's absence from the same rows, so the one that claims the period settles every
         // removed host, whichever server served it.
-        match jobs.claim_duty(JOB_PASS, self.duty_period()) {
+        let period = self.duty_period();
+        match js_state::named(DUTY_CLAIM, || jobs.claim_duty(JOB_PASS, period)) {
             Ok(true) => {}
             Ok(false) => return None,
             Err(error) => {
@@ -245,7 +247,8 @@ impl Agents {
         let rules = self.whole_rules();
         let limits = (self.job_limits, &rules);
         let times = (now, self.silence_floor.at(now));
-        let (passed, took) = meter.timed(|| run(jobs, limits, (&Rows, sink), times));
+        let pass = || run(jobs, limits, (&Rows, sink), times);
+        let (passed, took) = meter.timed(|| js_state::named(names::JOB_PASS, pass));
         sink.job_pass_took(took);
         let ran = Duration::from_millis(self.clock.now().millis().saturating_sub(began.millis()));
         let seen = match passed {
@@ -281,7 +284,8 @@ impl Agents {
     /// so a pool's cap counts only rows not forgotten. The hosts forgotten are logged; a store
     /// that fails is logged, and the next period forgets them.
     fn forget_silent_rows(&self, jobs: &ServerJobs) {
-        match jobs.forget_silent_nodes(self.registry.forget_after()) {
+        let forget = || jobs.forget_silent_nodes(self.registry.forget_after());
+        match js_state::named(FORGET_SILENT, forget) {
             Ok(forgotten) => {
                 if !forgotten.is_empty() {
                     let hosts: Vec<&str> = forgotten.iter().map(HostId::as_str).collect();
@@ -301,7 +305,7 @@ impl Agents {
     /// them.
     fn trim_history(&self, now: StoreTime) {
         if let Some(history) = &self.job_history {
-            history.trim(now);
+            js_state::named(HISTORY_TRIM, || history.trim(now));
         }
     }
 
@@ -312,7 +316,8 @@ impl Agents {
         let (Some(feed), Some(jobs)) = (&self.job_feed, &self.jobs) else {
             return;
         };
-        match jobs.claim_duty(FEED_TRIM, self.duty_period()) {
+        let period = self.duty_period();
+        match js_state::named(DUTY_CLAIM, || jobs.claim_duty(FEED_TRIM, period)) {
             Ok(true) => {}
             Ok(false) => return,
             Err(error) => {
@@ -320,7 +325,7 @@ impl Agents {
                 return;
             }
         }
-        match feed.pass() {
+        match js_state::named(names::FEED_TRIM, || feed.pass()) {
             Ok(0) => {}
             Ok(trimmed) => info!(trimmed, "the job store's change feed was trimmed"),
             Err(error) => warn!(%error, "trimming the job store's change feed failed"),

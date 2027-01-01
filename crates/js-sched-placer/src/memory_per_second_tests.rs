@@ -211,14 +211,18 @@ fn twenty_one_compiles_never_hold_their_late_peaks_together() {
 
 /// Asserts a compile is placed beside compiles whose peaks come at different times, and that the
 /// sum it is placed by covers what the host then holds: each of the 21 compiles is its class's
-/// curve at the age it will be at each offset, corrected by what it reports now and the host term
-/// by what the reading shows beyond them, so the sum at offset 0 is the reading, 130,221 MiB, and
-/// the waiting compile's own curve fits beside them at every point, so the host's sum with it,
-/// 703.5 MiB at offset 0, never goes above the 219,119 MiB it books. Before, each was charged at
-/// slot 0 the most its class's runs still held from its age to their ends, 224,123 MiB with the
-/// residual there, and the compile was refused as `memory-curve` at slot 0. Catches a running
-/// job's later peak charged at every offset before it, which counts the peaks of jobs that never
-/// hold them together.
+/// curve at the age it will be at each offset, and at least what it reports until its curve ends,
+/// and the host term what the reading shows beyond the reports, so the sum at offset 0 is the
+/// larger of each compile's curve and its report (11 of the 21 report more than their curve,
+/// which is the mean of the class's runs and not one run's figure), 125,840,304,811 bytes, with
+/// the residual's 13,486 MiB and the waiting compile's own 703.5 MiB at offset 0:
+/// 140,719,073,963 bytes, 3,434,785,451 bytes above the reading and that compile. The waiting
+/// compile's own curve fits beside them at every point, so the host's sum with it never goes above
+/// the 219,119 MiB it books. Before, each was charged at slot 0 the most its class's runs still
+/// held from its age to their ends, 224,123 MiB with the residual there, and the compile was
+/// refused as `memory-curve` at slot 0. Catches a running job's later peak charged at every offset
+/// before it, which counts the peaks of jobs that never hold them together, and a report lower
+/// than the curve that lowers a term (the sum at offset 0 would be the reading's 130,924.5 MiB).
 #[test]
 fn a_compile_is_placed_beside_compiles_whose_peaks_come_at_different_times() {
     let ages = ages(21, 50);
@@ -226,8 +230,12 @@ fn a_compile_is_placed_beside_compiles_whose_peaks_come_at_different_times() {
     let (placed, refused) = a.walk();
     assert_eq!((placed, refused), (vec!["bench-next@a".to_owned()], None));
     let charged = charge(&a.engine, "a").unwrap();
-    let reading = 130_221 * MIB;
-    assert_eq!(charged.total_at(0), reading + 7035 * MIB / 10);
+    let now = |(n, age): (usize, &u64)| largest_mean(&SO, *age).max(held(SO[n % 3], *age) * MIB);
+    let jobs: u64 = ages.iter().enumerate().map(now).sum();
+    assert_eq!(jobs, 125_840_304_811);
+    let beside = jobs + RESIDUAL_MIB * MIB + largest_mean(&BENCH, 0);
+    assert_eq!(charged.total_at(0), beside);
+    assert_eq!(charged.total_at(0), 140_719_073_963);
     assert!(charged.peak().total <= ROOM);
 }
 
@@ -244,24 +252,49 @@ fn thirty_compiles_leave_room_for_it_at_every_offset() {
     assert!(charged.peak().total <= ROOM);
 }
 
+/// A class's figure `age_s` seconds into its runs, in bytes: the largest, over the lengths the
+/// `runs` reach past that age, of the mean of what the runs at least that long held there (the runs
+/// weigh alike), each mean rounded to the nearest byte, half up.
+fn largest_mean(runs: &[&[u32]], age_s: u64) -> u64 {
+    let point = usize::try_from(age_s / u64::from(EVERY)).unwrap();
+    let mut longest_first = runs.to_vec();
+    longest_first.sort_by_key(|run| std::cmp::Reverse(run.len()));
+    let (mut sum, mut count, mut most) = (0, 0, 0);
+    for mib in longest_first.iter().map_while(|run| run.get(point)) {
+        sum += u64::from(*mib) * MIB;
+        count += 1;
+        most = most.max((2 * sum + count) / (2 * count));
+    }
+    most
+}
+
 /// What the compiles of `ages` (in seconds), each its class's curve at its own age, hold `t`
-/// seconds ahead, in bytes: each of the three runs of `so` reaches every age here, and the runs
-/// weigh alike, so each compile holds the third of what they held at its age then, rounded to the
-/// nearest byte. The readings' correction has faded by then (beyond 62 s).
+/// seconds ahead, in bytes: each holds the largest, over the runs of `so` that reach its age then,
+/// of the mean of the runs at least that long, so a run that has ended no longer counts but the
+/// longer runs it was shorter than do. The readings' correction has faded by then (beyond 62 s). A
+/// compile holds at least what it reported (what the run it follows held at its age) for as long
+/// as its curve runs: where the largest mean is below that figure, the figure, and 0 once the curve
+/// has ended.
 fn held_ahead(ages: &[u64], t: u64) -> u64 {
-    let third = |mib: u64| (mib * MIB + 1) / 3;
-    let so = |age: &u64| third(SO.iter().map(|run| held(run, age + t)).sum());
-    ages.iter().map(so).sum()
+    let ahead = |(n, age): (usize, &u64)| {
+        let curve = largest_mean(&SO, age + t);
+        if curve > 0 {
+            curve.max(held(SO[n % 3], *age) * MIB)
+        } else {
+            0
+        }
+    };
+    ages.iter().enumerate().map(ahead).sum()
 }
 
 /// Where a compile of `bench` started now first does not fit beside the compiles of `ages` at
-/// [`ROOM`], by the model of the sum: its curve is a point of 16 s each, the mean of the two runs
-/// of `bench` there. The first point whose figure above 0 is over the room beside the largest the
-/// compiles hold over it is the one: the figure the compiles hold there, the point's figure and the
-/// first offset, in milliseconds, at which they hold it.
+/// [`ROOM`], by the model of the sum: its curve is a point of 16 s each, the largest mean of the
+/// runs of `bench` at least as long as one of them there. The first point whose figure above 0 is
+/// over the room beside the largest the compiles hold over it is the one: the figure the compiles
+/// hold there, the point's figure and the first offset, in milliseconds, at which they hold it.
 fn first_point_over(ages: &[u64]) -> (u64, u64, u64) {
     let every = u64::from(EVERY);
-    let figure = |from: u64| (held(&BENCH_A, from) + held(&BENCH_B, from)) * MIB / 2;
+    let figure = |from: u64| largest_mean(&BENCH, from);
     let largest = |from: u64| {
         let totals = (from..from + every).map(|t| (held_ahead(ages, t), t));
         totals.fold((0, from), |best, at| if at.0 > best.0 { at } else { best })
@@ -283,16 +316,27 @@ fn first_point_over(ages: &[u64]) -> (u64, u64, u64) {
 /// last reach their middles. So the compile is refused as `memory-curve`, not at offset 0 where it
 /// would fit, and the refusal names the sum there, the point's figure and the limit: the point of
 /// 192 s to 208 s, whose figure is 5156 MiB (the mean of the two runs of `bench` there), beside the
-/// 225,780,782,422 bytes the compiles hold at its largest, 206 s ahead, as the model above sums
-/// them, each compile a third of its class's three runs at its age. Catches a sum
-/// that lets a job past the offset where the jobs on the host, held point by point, fill it, and
-/// one that refuses at offset 0 for a host that is full only later.
+/// 226,151,454,038 bytes the compiles hold at its largest, 206 s ahead, as the model above sums
+/// them, each compile the largest mean of its class's runs at least as long as one of them at its
+/// age (the mean of the three runs where all reach it, a longer run alone where it holds more), or
+/// what it reported where that is more, as 12 MiB of the sum there is: the refusal's correction.
+/// Catches a sum that lets a job past the offset where the jobs on the host, held point by point,
+/// fill it, one that refuses at offset 0 for a host that is full only later, and a report that is
+/// faded away or left out of the sum past 62 s.
 #[test]
 fn thirty_six_compiles_leave_no_room_for_it_where_their_sum_fills_the_host() {
     let mut a = Host::new(&ages(36, 25));
     let (placed, refused) = a.walk();
     assert!(placed.is_empty(), "{placed:?}");
-    let ((job, counted, new, limit), (offset_ms, _)) = refused.expect("refused as memory-curve");
+    let ((job, counted, new, limit), (offset_ms, correction)) =
+        refused.expect("refused as memory-curve");
     assert_eq!((job.as_str(), limit), ("bench-next", ROOM));
     assert_eq!((counted, new, offset_ms), first_point_over(&ages(36, 25)));
+    assert_eq!(counted, 226_151_454_038);
+    let curves: u64 = ages(36, 25)
+        .iter()
+        .map(|age| largest_mean(&SO, age + offset_ms / 1_000))
+        .sum();
+    assert_eq!(correction, i128::from(counted - curves));
+    assert_eq!(correction, i128::from(12 * MIB));
 }

@@ -2,25 +2,24 @@
 # fake.mojo: `LambdaApi` over memory, for tests of code that calls the API: the
 # same answers the real client gives, with failures scripted per call.
 #
-# The port of the part of `fake.rs` of the Rust crate js-provider-lambdalabs
-# that the four calls of this slice use. Not here (step J30): the launch, the
-# firewall rulesets, the ssh keys, `fail_next_call`, `lose_response`,
-# `launch_creates`, `update_instance` and the records of a launch. The nine
-# `Call`s are all here, so a count of a call this slice never makes reads 0.
+# The port of `fake.rs` of the Rust crate js-provider-lambdalabs.
 #
 # What differs from the Rust crate: a `FakeLambda` is a handle over one state
 # (`ArcPointer`, guarded by a komira `SpinMutex`), and a copy of it is the same
-# account: the caller keeps one while the code under test holds another.
+# account: the caller keeps one while the code under test holds another;
+# `update_instance` takes the two edits tests make (status, public address)
+# where Rust takes a closure.
 # =============================================================================
 
 from std.memory import ArcPointer
 
 from js_elastic import HostStatus
+from js_types._debug import debug_quoted
 from sync import SpinMutex
 
 from .api import LambdaApi
 from .error import ApiError, ErrorCode
-from .model import Instance, InstanceId, InstanceTypeOffer
+from .model import FirewallRuleset, Instance, InstanceId, InstanceTypeOffer, LaunchRequest, SshKey
 
 
 @fieldwise_init
@@ -35,17 +34,17 @@ struct Call(ImplicitlyCopyable, Copyable, Movable, Equatable, Writable):
     comptime ListInstances = Call(_v=1)
     # `get_instance`.
     comptime GetInstance = Call(_v=2)
-    # `launch` (step J30).
+    # `launch`.
     comptime Launch = Call(_v=3)
     # `terminate`.
     comptime Terminate = Call(_v=4)
-    # `list_firewall_rulesets` (step J30).
+    # `list_firewall_rulesets`.
     comptime ListFirewallRulesets = Call(_v=5)
-    # `create_firewall_ruleset` (step J30).
+    # `create_firewall_ruleset`.
     comptime CreateFirewallRuleset = Call(_v=6)
-    # `list_ssh_keys` (step J30).
+    # `list_ssh_keys`.
     comptime ListSshKeys = Call(_v=7)
-    # `create_ssh_key` (step J30).
+    # `create_ssh_key`.
     comptime CreateSshKey = Call(_v=8)
 
     def __eq__(self, other: Self) -> Bool:
@@ -68,6 +67,71 @@ struct Call(ImplicitlyCopyable, Copyable, Movable, Equatable, Writable):
             "CreateSshKey",
         ]
         writer.write(names[self._v])
+
+
+struct LaunchRecord(Copyable, Movable, Writable):
+    """What one launch call asked for, as the account saw it. Its text form says
+    that user data was sent and how long it was, never what it said; the text
+    comes out only through `user_data`, for a test that checks what the machine
+    receives."""
+
+    # The region's code.
+    var region: String
+    # The instance type's name.
+    var instance_type: String
+    # The name of the ssh key.
+    var ssh_key: String
+    # The instance's name.
+    var name: String
+    # The ids of the firewall rulesets asked for.
+    var firewall_ruleset_ids: List[String]
+    var _user_data: Optional[String]
+
+    def __init__(
+        out self,
+        var region: String,
+        var instance_type: String,
+        var ssh_key: String,
+        var name: String,
+        var firewall_ruleset_ids: List[String],
+        var user_data: Optional[String],
+    ):
+        self.region = region^
+        self.instance_type = instance_type^
+        self.ssh_key = ssh_key^
+        self.name = name^
+        self.firewall_ruleset_ids = firewall_ruleset_ids^
+        self._user_data = user_data^
+
+    def user_data(self) -> Optional[String]:
+        """The user data the launch carried, if any. Call it only to check
+        delivery."""
+        return self._user_data.copy()
+
+    def write_to(self, mut writer: Some[Writer]):
+        """Writes the record as Rust's `Debug` does, with the length of the user
+        data in place of its text."""
+        writer.write(
+            "LaunchRecord { region: ",
+            debug_quoted(self.region),
+            ", instance_type: ",
+            debug_quoted(self.instance_type),
+            ", ssh_key: ",
+            debug_quoted(self.ssh_key),
+            ", name: ",
+            debug_quoted(self.name),
+            ", firewall_ruleset_ids: [",
+        )
+        for i in range(len(self.firewall_ruleset_ids)):
+            if i > 0:
+                writer.write(", ")
+            writer.write(debug_quoted(self.firewall_ruleset_ids[i]))
+        writer.write("], user_data_bytes: ")
+        if self._user_data:
+            writer.write("Some(", self._user_data.value().byte_length(), ")")
+        else:
+            writer.write("None")
+        writer.write(" }")
 
 
 @fieldwise_init
@@ -115,6 +179,17 @@ struct _State(Movable):
     var faults: List[List[Optional[ApiError]]]
     var effect: TerminateEffect
     var calls: List[Call]
+    # The failure of the next call of any kind, before the ones scripted per
+    # call.
+    var next: Optional[ApiError]
+    # Per call, the errors of the next calls that take effect and then fail.
+    var lost: List[List[ApiError]]
+    var launch_counts: List[Int]
+    var launched: Int
+    var rulesets: List[FirewallRuleset]
+    var ssh_keys: List[SshKey]
+    var launches: List[LaunchRecord]
+    var made: Int
 
     def __init__(out self):
         self.mutex = SpinMutex()
@@ -125,6 +200,31 @@ struct _State(Movable):
             self.faults.append(List[Optional[ApiError]]())
         self.effect = TerminateEffect.Terminating
         self.calls = List[Call]()
+        self.next = Optional[ApiError]()
+        self.lost = List[List[ApiError]]()
+        for _ in range(_CALLS):
+            self.lost.append(List[ApiError]())
+        self.launch_counts = List[Int]()
+        self.launched = 0
+        self.rulesets = List[FirewallRuleset]()
+        self.ssh_keys = List[SshKey]()
+        self.launches = List[LaunchRecord]()
+        self.made = 0
+
+
+def _refusal(status: Int, var code: ErrorCode) -> ApiError:
+    """An answer of the API that says no."""
+    return ApiError.Api(status, code^, Optional[String]())
+
+
+def _made_id(mut state: _State, prefix: String) -> String:
+    """The next id the account makes, such as `ruleset0001`."""
+    state.made += 1
+    var digits = String(state.made)
+    while digits.byte_length() < 4:
+        var joined = "0" + digits
+        digits = joined^
+    return prefix + digits
 
 
 def _missing() -> ApiError:
@@ -136,6 +236,9 @@ def _missing() -> ApiError:
 def _enter(mut state: _State, call: Call) -> Optional[ApiError]:
     """Records `call` and returns its scripted failure, if one is due."""
     state.calls.append(call)
+    if state.next:
+        var error = state.next.take()
+        return Optional[ApiError](error^)
     if len(state.faults[call._v]) == 0:
         return None
     return state.faults[call._v].pop(0)
@@ -149,6 +252,72 @@ def _find(state: _State, id: InstanceId) -> Int:
     return -1
 
 
+def _launch(mut state: _State, request: LaunchRequest, mut ids: List[InstanceId]) -> Optional[ApiError]:
+    """The launch itself, under the lock: the checks of the API, the records
+    and the instances; the error of a lost answer when one is due."""
+    var known = False
+    var available = False
+    for offer in state.offers:
+        if offer.name == request.instance_type:
+            known = True
+            available = offer.available_in(request.region)
+            break
+    if not known:
+        return Optional[ApiError](_missing())
+    if not available:
+        return Optional[ApiError](_refusal(400, ErrorCode.InsufficientCapacity()))
+    if request.name.byte_length() == 0 or request.name.byte_length() > 64:
+        return Optional[ApiError](_refusal(400, ErrorCode.InvalidParameters()))
+    for wanted in request.firewall_ruleset_ids:
+        var found = False
+        for ruleset in state.rulesets:
+            if ruleset.id == wanted and ruleset.region == request.region:
+                found = True
+        if not found:
+            return Optional[ApiError](_missing())
+    var data = Optional[String]()
+    if request.user_data:
+        data = Optional[String](request.user_data.value().expose())
+    state.launches.append(
+        LaunchRecord(
+            request.region,
+            request.instance_type,
+            request.ssh_key,
+            request.name,
+            request.firewall_ruleset_ids.copy(),
+            data^,
+        )
+    )
+    var count = 1
+    if len(state.launch_counts) > 0:
+        count = state.launch_counts.pop(0)
+    for _ in range(count):
+        state.launched += 1
+        var digits = String(state.launched)
+        while digits.byte_length() < 4:
+            var joined = "0" + digits
+            digits = joined^
+        var id = InstanceId.made("fake" + digits)
+        state.instances.append(
+            Instance(
+                id=id.copy(),
+                name=Optional[String](request.name),
+                status=HostStatus.Booting(),
+                region=request.region,
+                instance_type=request.instance_type,
+                ip=Optional[String](),
+                private_ip=Optional[String](),
+                hostname=Optional[String](),
+                first_healthy=Optional[Int64](),
+                tags=request.tags.copy(),
+            )
+        )
+        ids.append(id^)
+    if len(state.lost[Call.Launch._v]) > 0:
+        return Optional[ApiError](state.lost[Call.Launch._v].pop(0))
+    return None
+
+
 struct FakeLambda(LambdaApi, Copyable, Movable):
     """An account in memory. A read of an instance it does not hold fails as
     the real API does: 404 with `global/object-does-not-exist`; so does a
@@ -159,6 +328,108 @@ struct FakeLambda(LambdaApi, Copyable, Movable):
     def __init__(out self):
         """An account with no instance types and no instances."""
         self._state = ArcPointer[_State](_State())
+
+    def add_firewall_ruleset(self, name: String, region: String, rules: Int) -> String:
+        """Adds a firewall ruleset named `name` in `region` holding `rules`
+        rules, and returns its id."""
+        ref state = self._state[]
+        state.mutex.lock()
+        var id = _made_id(state, "ruleset")
+        state.rulesets.append(FirewallRuleset(id=id, name=name, region=region, rules=rules))
+        state.mutex.unlock()
+        return id^
+
+    def set_firewall_rules(self, id: String, rules: Int):
+        """Sets the number of rules the ruleset `id` holds, as if a rule were
+        added to it (or removed) after it was made. An id the account does not
+        hold changes nothing."""
+        ref state = self._state[]
+        state.mutex.lock()
+        for i in range(len(state.rulesets)):
+            if state.rulesets[i].id == id:
+                state.rulesets[i].rules = rules
+        state.mutex.unlock()
+
+    def firewall_rulesets(self) -> List[FirewallRuleset]:
+        """The firewall rulesets held now."""
+        ref state = self._state[]
+        state.mutex.lock()
+        var held = state.rulesets.copy()
+        state.mutex.unlock()
+        return held^
+
+    def add_ssh_key(self, name: String):
+        """Adds an ssh key named `name`."""
+        ref state = self._state[]
+        state.mutex.lock()
+        var id = _made_id(state, "key")
+        state.ssh_keys.append(SshKey(id=id^, name=name))
+        state.mutex.unlock()
+
+    def ssh_keys(self) -> List[SshKey]:
+        """The ssh keys held now."""
+        ref state = self._state[]
+        state.mutex.lock()
+        var held = state.ssh_keys.copy()
+        state.mutex.unlock()
+        return held^
+
+    def launches(self) -> List[LaunchRecord]:
+        """The launch calls that took effect so far, in order, with what each
+        asked for."""
+        ref state = self._state[]
+        state.mutex.lock()
+        var held = state.launches.copy()
+        state.mutex.unlock()
+        return held^
+
+    def launched(self) -> Int:
+        """How many instances launch calls have started so far."""
+        ref state = self._state[]
+        state.mutex.lock()
+        var n = state.launched
+        state.mutex.unlock()
+        return n
+
+    def fail_next_call(self, var error: ApiError):
+        """Makes the next call, of whatever kind, fail with `error` and take no
+        effect, before any failure scripted for its kind (which then falls on
+        the call after)."""
+        ref state = self._state[]
+        state.mutex.lock()
+        state.next = Optional[ApiError](error^)
+        state.mutex.unlock()
+
+    def lose_response(self, call: Call, var error: ApiError):
+        """Makes the next `call` (a launch or a terminate) that has no earlier
+        such script take effect and then fail with `error`, as a call whose
+        answer was lost does."""
+        ref state = self._state[]
+        state.mutex.lock()
+        state.lost[call._v].append(error^)
+        state.mutex.unlock()
+
+    def launch_creates(self, count: Int):
+        """Makes the next launch start `count` instances instead of one (none,
+        or several)."""
+        ref state = self._state[]
+        state.mutex.lock()
+        state.launch_counts.append(count)
+        state.mutex.unlock()
+
+    def update_instance(self, id: InstanceId, status: Optional[HostStatus], ip: Optional[String]):
+        """Changes the status and the public address of the instance `id` in
+        place, if the account holds it, as an edit made in the provider's
+        console would; an edit that is none leaves the field as it is."""
+        ref state = self._state[]
+        state.mutex.lock()
+        var at = _find(state, id)
+        if at >= 0:
+            if status:
+                state.instances[at].status = status.value().copy()
+            if ip:
+                state.instances[at].ip = ip.copy()
+        state.mutex.unlock()
 
     def set_offers(self, var offers: List[InstanceTypeOffer]):
         """Replaces the instance types the account offers."""
@@ -204,6 +475,16 @@ struct FakeLambda(LambdaApi, Copyable, Movable):
         var at = _find(state, id)
         if at >= 0:
             state.instances[at].status = status^
+        state.mutex.unlock()
+
+    def replace_instance(self, id: InstanceId, var instance: Instance):
+        """Replaces the instance `id` with `instance`, in place, if the account
+        holds it, as an edit made in the provider's console would."""
+        ref state = self._state[]
+        state.mutex.lock()
+        var at = _find(state, id)
+        if at >= 0:
+            state.instances[at] = instance^
         state.mutex.unlock()
 
     def remove_instance(self, id: InstanceId):
@@ -311,7 +592,93 @@ struct FakeLambda(LambdaApi, Copyable, Movable):
             elif state.effect == TerminateEffect.Removed:
                 _ = state.instances.pop(at)
                 ended.append(id.copy())
+            if not failure and state.effect != TerminateEffect.Nothing and len(state.lost[Call.Terminate._v]) > 0:
+                failure = Optional[ApiError](state.lost[Call.Terminate._v].pop(0))
         state.mutex.unlock()
         if failure:
             raise failure.take()
         return ended^
+
+    def launch(self, request: LaunchRequest) raises ApiError -> List[InstanceId]:
+        """Starts the instances the account is told to, as the real API checks:
+        a type it does not offer is the 404, a region without capacity is
+        `insufficient-capacity`, a name that is empty or over 64 bytes is
+        `invalid-parameters` and a ruleset the region does not hold is the
+        404."""
+        ref state = self._state[]
+        state.mutex.lock()
+        var failure = _enter(state, Call.Launch)
+        var ids = List[InstanceId]()
+        if not failure:
+            failure = _launch(state, request, ids)
+        state.mutex.unlock()
+        if failure:
+            raise failure.take()
+        return ids^
+
+    def list_firewall_rulesets(self) raises ApiError -> List[FirewallRuleset]:
+        """The rulesets, in the order they were made."""
+        ref state = self._state[]
+        state.mutex.lock()
+        var failure = _enter(state, Call.ListFirewallRulesets)
+        var held = state.rulesets.copy()
+        state.mutex.unlock()
+        if failure:
+            raise failure.take()
+        return held^
+
+    def create_firewall_ruleset(self, region: String, name: String) raises ApiError -> FirewallRuleset:
+        """Makes a ruleset with no rules; a name taken in the region is 409 and
+        one that is empty or over 64 bytes is 400."""
+        ref state = self._state[]
+        state.mutex.lock()
+        var failure = _enter(state, Call.CreateFirewallRuleset)
+        var made = Optional[FirewallRuleset]()
+        if not failure:
+            var taken = False
+            for ruleset in state.rulesets:
+                if ruleset.name == name and ruleset.region == region:
+                    taken = True
+            if taken or name.byte_length() == 0 or name.byte_length() > 64:
+                failure = Optional[ApiError](_refusal(409 if taken else 400, ErrorCode.InvalidParameters()))
+            else:
+                var ruleset = FirewallRuleset(id=_made_id(state, "ruleset"), name=name, region=region, rules=0)
+                state.rulesets.append(ruleset.copy())
+                made = Optional[FirewallRuleset](ruleset^)
+        state.mutex.unlock()
+        if failure:
+            raise failure.take()
+        return made.take()
+
+    def list_ssh_keys(self) raises ApiError -> List[SshKey]:
+        """The keys, in the order they were made."""
+        ref state = self._state[]
+        state.mutex.lock()
+        var failure = _enter(state, Call.ListSshKeys)
+        var held = state.ssh_keys.copy()
+        state.mutex.unlock()
+        if failure:
+            raise failure.take()
+        return held^
+
+    def create_ssh_key(self, name: String) raises ApiError -> SshKey:
+        """Makes a key; a name that is empty, over 64 bytes or taken is 400."""
+        ref state = self._state[]
+        state.mutex.lock()
+        var failure = _enter(state, Call.CreateSshKey)
+        var made = Optional[SshKey]()
+        if not failure:
+            var taken = False
+            for key in state.ssh_keys:
+                if key.name == name:
+                    taken = True
+            if taken or name.byte_length() == 0 or name.byte_length() > 64:
+                failure = Optional[ApiError](_refusal(400, ErrorCode.InvalidParameters()))
+            else:
+                var key = SshKey(id=_made_id(state, "key"), name=name)
+                state.ssh_keys.append(key.copy())
+                made = Optional[SshKey](key^)
+        state.mutex.unlock()
+        if failure:
+            raise failure.take()
+        return made.take()

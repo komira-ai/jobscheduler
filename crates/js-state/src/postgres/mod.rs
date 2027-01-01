@@ -6,19 +6,20 @@
 //!   no row is reserved by an uncommitted placeholder row that blocks every other writer of
 //!   the key until this transaction ends. Each transaction in the batch judges its
 //!   preconditions against what is locked, then writes, so what it judged holds at the
-//!   commit. A deadlock between two bodies (keys a claim's decision reads one by one can be
-//!   locked in any order) runs the batch again.
+//!   commit. A deadlock (two bodies, or a body and a holder of the head) runs the batch
+//!   again, taking the head first.
 //! - **C3.** A counter is a row incremented in the writing transaction.
 //! - **C4.** Expiry is `expires_us` against the database's `clock_timestamp()`, read when a
 //!   transaction opens and again after each statement that waited for a key's lock, and by
 //!   every read; a reaper (`reap_expired`) writes the `Expire` rows. A test injects a clock
 //!   ([`PostgresStore::with_clock`]) and the same statements take its reading instead.
-//! - **C5.** Revisions come from one head row, which a transaction takes only at its tail
-//!   (`tx`): it locks the head, moves it past its writes, writes the rows and feed rows at
-//!   those revisions, and commits, so revisions commit in the order they were taken. Bodies
-//!   run at once; tails queue on a table lock (`SHARE UPDATE EXCLUSIVE`, the one every
-//!   release takes) and hold it for a few statements and the commit's flush. A body whose
-//!   keys all hold no row (the statement that reserves them says so) loads none.
+//! - **C5.** Revisions come from one head row, which a transaction takes at its tail (`tx`;
+//!   one run again after a deadlock takes it when it opens): it locks the head, moves it past
+//!   its writes, writes the rows and feed rows at those revisions, and commits, so revisions
+//!   commit in the order they were taken. Bodies run at once; tails queue on a table lock
+//!   (`SHARE UPDATE EXCLUSIVE`, the one every release takes) and hold it for a few
+//!   statements and the commit's flush. A body whose keys all hold no row (the statement
+//!   that reserves them says so) loads none.
 //!   [`Store::changes`] reads the committed head, then the rows up to it, and returns the
 //!   head as its cursor: nothing at or below it can still commit. A bare sequence would not
 //!   do (a later number can commit first and a poller steps over the earlier one);
@@ -48,6 +49,9 @@
 //! `statement_timeout` or `lock_timeout` is [`StoreError::Unavailable`] too. A caller that
 //! wants to know how long its calls spent getting connections runs them under
 //! [`checkout_waits`].
+//! How long each transaction held the commit head is counted by the name its caller opened it
+//! under ([`crate::named()`], [`PostgresStore::head_holds`]), and a hold past [`SLOW_HOLD`] logs a
+//! WARN line as the transaction ends (`hold`).
 //!
 //! **Connections.** Every connection is made with the configuration's TLS mode
 //! ([`TlsMode`]: `sslmode`, with the root certificate `sslrootcert` names) and its limits
@@ -77,10 +81,12 @@ mod conn;
 #[cfg(feature = "test-database")]
 mod database;
 mod extension;
+mod hold;
 mod listen;
 mod not_up;
 mod pending;
 mod reach;
+mod reserve;
 pub mod schema;
 pub mod serving;
 mod session;
@@ -102,19 +108,23 @@ use postgres::types::ToSql;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use backend::PostgresBackend;
+pub use claim::Claimed;
 pub use conn::{Conn, sent_on_this_thread};
 #[cfg(feature = "test-database")]
 pub use database::{TestDatabase, test_database, test_database_with};
 pub use extension::{ExtensionPool, Loan, store_error};
+use hold::Holds;
+pub use hold::{HOLD_BOUNDS, HeadHolds, SLOW_HOLD};
 pub use listen::{Heard, Listener};
 pub use not_up::OpenError;
 pub use pending::Pending;
 pub use reach::{Unreached, reach};
+pub use reserve::{RESERVED, on_reserve};
 use session::{Edge, Pool, Pooled, RangeShape, Session};
 pub use timeouts::Timeouts;
 use tls::Tls;
 pub use tls::{TlsError, TlsMode};
-use tx::{Row, Tx, keys_of, micros};
+use tx::{HeadFirst, Row, Tx, keys_of, micros};
 pub use waits::checkout_waits;
 
 use conn::{Dial, DialError, connection_lost};
@@ -202,8 +212,9 @@ impl PostgresConfig {
     /// The schema a store lives in unless told otherwise.
     pub const DEFAULT_SCHEMA: &'static str = "kbf_state";
 
-    /// The most connections a store opens unless told otherwise. Transactions run their
-    /// bodies at once and queue only for the commit head at their tails.
+    /// The most connections a store opens unless told otherwise, besides its reserve
+    /// ([`RESERVED`]). Transactions run their bodies at once and queue only for the commit head
+    /// at their tails.
     pub const DEFAULT_MAX_CONNECTIONS: usize = 8;
 
     /// Reads a `postgres://` URL. Its `sslmode` takes every value libpq does but `allow`
@@ -336,7 +347,8 @@ impl PostgresConfig {
         self
     }
 
-    /// Opens at most `n` connections (at least one).
+    /// Opens at most `n` connections (at least one) for the calls outside [`on_reserve`], and
+    /// [`RESERVED`] more for the calls inside it.
     #[must_use]
     pub fn with_max_connections(mut self, n: usize) -> PostgresConfig {
         self.max_connections = n.max(1);
@@ -438,15 +450,16 @@ impl From<DialError> for Fail {
 }
 
 impl Fail {
-    /// A transaction the server rolled back for a reason that running it again cures.
-    fn retryable(&self) -> bool {
-        match self {
-            Fail::Pg(err) => err.code().is_some_and(|code| {
-                *code == SqlState::T_R_SERIALIZATION_FAILURE
-                    || *code == SqlState::T_R_DEADLOCK_DETECTED
-            }),
-            Fail::Refused(_) | Fail::Tls(_) | Fail::Busy(_) => false,
-        }
+    /// For a transaction the server rolled back for a reason that running it again cures, how
+    /// to run it again: after a deadlock, taking the head first.
+    fn retry(&self) -> Option<HeadFirst> {
+        let code = match self {
+            Fail::Pg(err) => err.code(),
+            Fail::Refused(_) | Fail::Tls(_) | Fail::Busy(_) => None,
+        };
+        let deadlock = code == Some(&SqlState::T_R_DEADLOCK_DETECTED);
+        (deadlock || code == Some(&SqlState::T_R_SERIALIZATION_FAILURE))
+            .then_some(HeadFirst(deadlock))
     }
 
     /// Whether the connection was gone: the call can be run again on a new one.
@@ -486,17 +499,6 @@ impl Fail {
             Fail::Tls(err) => StoreError::Failed(err.to_string()),
         }
     }
-}
-
-/// A row claimed by [`PostgresStore::claim`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Claimed {
-    /// The key.
-    pub key: String,
-    /// The value as it was when claimed.
-    pub was: Versioned,
-    /// The commit of the transaction the caller built for it.
-    pub commit: Commit,
 }
 
 /// A failed client call, as an extension's call reports it.
@@ -552,6 +554,8 @@ pub struct PostgresStore {
     clock: Option<Arc<dyn Clock>>,
     flaw: Flaw,
     reconnected: Option<Hook>,
+    /// How long transactions held the commit head ([`PostgresStore::head_holds`]).
+    holds: Holds,
     txns: AtomicU64,
     syncs: AtomicU64,
     retries: AtomicU64,
@@ -590,6 +594,7 @@ impl PostgresStore {
             clock: None,
             flaw: Flaw::None,
             reconnected: None,
+            holds: Holds::default(),
             txns: AtomicU64::new(0),
             syncs: AtomicU64::new(0),
             retries: AtomicU64::new(0),
@@ -705,15 +710,24 @@ impl PostgresStore {
         .map_err(Fail::into_store)
     }
 
-    /// Runs `attempt` until it is not rolled back for a serialization failure.
-    fn retrying<T>(&self, mut attempt: impl FnMut() -> Result<T, Fail>) -> Result<T, StoreError> {
+    /// Runs `attempt` until it is not rolled back for a serialization failure or a deadlock.
+    /// The run after a deadlock takes the head before any key ([`HeadFirst`]): it waits for the
+    /// head's holder holding no key, so the two cannot deadlock again.
+    fn retrying<T>(
+        &self,
+        mut attempt: impl FnMut(HeadFirst) -> Result<T, Fail>,
+    ) -> Result<T, StoreError> {
+        let mut head_first = HeadFirst(false);
         for _ in 0..MAX_ATTEMPTS {
-            match attempt() {
+            match attempt(head_first) {
                 Ok(done) => return Ok(done),
-                Err(fail) if fail.retryable() => {
+                Err(fail) => {
+                    let Some(how) = fail.retry() else {
+                        return Err(fail.into_store());
+                    };
                     self.retries.fetch_add(1, Ordering::Relaxed);
+                    head_first = how;
                 }
-                Err(fail) => return Err(fail.into_store()),
             }
         }
         Err(StoreError::Failed(format!(
@@ -721,18 +735,23 @@ impl PostgresStore {
         )))
     }
 
-    /// Opens a transaction. One whose connection was gone before it began is begun again on
-    /// a new connection; nothing was written on the old one.
-    fn start(&self) -> Result<Tx<'_>, Fail> {
+    /// Opens a transaction, which takes the commit head at once when `head_first` says so.
+    /// One whose connection was gone before it began is begun again on a new connection;
+    /// nothing was written on the old one.
+    fn start(&self, head_first: HeadFirst) -> Result<Tx<'_>, Fail> {
         let over = self.over();
-        self.twice(|session| Tx::begin(session, over, self.flaw))
+        self.twice(|session| Tx::begin(session, (over, &self.holds), self.flaw, head_first))
     }
 
     /// Runs `batch` to the point of commit: its keys locked, its transactions applied, and its
     /// tail run, so the transaction holds the commit head when it wrote. The results carry
     /// their revisions.
-    fn run_batch(&self, batch: &[Txn]) -> Result<(Tx<'_>, Vec<Result<Commit, Conflict>>), Fail> {
-        let mut tx = self.start()?;
+    fn run_batch(
+        &self,
+        batch: &[Txn],
+        head_first: HeadFirst,
+    ) -> Result<(Tx<'_>, Vec<Result<Commit, Conflict>>), Fail> {
+        let mut tx = self.start(head_first)?;
         tx.load(&keys_of(batch))?;
         let mut results = Vec::with_capacity(batch.len());
         for txn in batch {
@@ -778,8 +797,8 @@ impl Store for PostgresStore {
         if batch.is_empty() {
             return Ok(Vec::new());
         }
-        self.retrying(|| {
-            let (tx, results) = self.run_batch(&batch)?;
+        self.retrying(|head_first| {
+            let (tx, results) = self.run_batch(&batch, head_first)?;
             self.commit(tx, applied(&results))?;
             Ok(results)
         })
@@ -792,8 +811,8 @@ impl Store for PostgresStore {
         &self,
         build: &mut dyn FnMut(StoreTime) -> Option<Txn>,
     ) -> Result<Option<Result<Commit, Conflict>>, StoreError> {
-        self.retrying(|| {
-            let mut tx = self.start()?;
+        self.retrying(|head_first| {
+            let mut tx = self.start(head_first)?;
             let Some(txn) = build(to_time(tx.now())) else {
                 return Ok(None);
             };
@@ -931,8 +950,8 @@ impl Store for PostgresStore {
 
     fn trim_feed(&self, before: Revision) -> Result<u64, StoreError> {
         let before = i64::try_from(before.0).unwrap_or(i64::MAX);
-        self.retrying(|| {
-            let mut tx = self.start()?;
+        self.retrying(|head_first| {
+            let mut tx = self.start(head_first)?;
             let removed = tx.trim(before)?;
             self.commit(tx, 0)?;
             Ok(removed)
@@ -940,8 +959,8 @@ impl Store for PostgresStore {
     }
 
     fn reap_expired(&self) -> Result<usize, StoreError> {
-        self.retrying(|| {
-            let mut tx = self.start()?;
+        self.retrying(|head_first| {
+            let mut tx = self.start(head_first)?;
             let reaped = tx.reap()?;
             tx.flush()?;
             self.commit(tx, 0)?;

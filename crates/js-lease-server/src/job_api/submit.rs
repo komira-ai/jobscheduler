@@ -38,9 +38,11 @@
 //!    launches, could ever serve the job; the server's source reads the registry's hosts, the
 //!    `node/` rows of the job store (hosts that said hello to another server) and the catalogs as the server's catalog cache holds them, calling no provider, and a
 //!    catalog the cache has not read may offer. A job with host isolation is offered only the
-//!    hosts that reported they run host jobs, and no catalog. A job nothing could serve is the
+//!    hosts that reported they run host jobs, and no catalog. A job that runs in a VM is offered
+//!    only the hosts that report a VM slot and its guest image. A job nothing could serve is the
 //!    refusal `no-capable-host` (`FAILED_PRECONDITION`, 422) and nothing is recorded: no row,
-//!    no id.
+//!    no id. The refusal's detail says why ([`Refused`]): for a VM job no host holds the guest
+//!    image of, it names the image's digest.
 //! 4. **Commit before the answer.** The job is inserted as queued in one transaction of the
 //!    store ([`js_jobs::JobStore::insert_queued_classed`], handed what step 2 read, so the
 //!    id is read once), with the name of the client the bearer layer named and that client's
@@ -100,7 +102,7 @@ use js_jobs::{ClientName, Inserted, Isolation, JobClass, JobRecord, JobStoreErro
 use js_proto::refusal::refusal_status;
 use js_proto::v1::{self, RefusalCode, SubmitJobRequest, SubmitJobResponse};
 use js_state::StoreError;
-use js_types::Requirements;
+use js_types::{Requirements, VmImage};
 use tonic::{Request, Response, Status};
 
 use super::JobApi;
@@ -111,6 +113,7 @@ use super::validate::{self, Fault};
 use crate::agents::Agents;
 use crate::config::Role;
 use crate::metrics::{Meter, SubmitPhase};
+use crate::store::names::SUBMIT;
 use crate::util::blocking;
 
 /// The ceiling on a job's wall limit when `--max-job-wall` (or `server.max_job_wall`) is not
@@ -120,15 +123,29 @@ pub const DEFAULT_MAX_JOB_WALL: Duration = Duration::from_secs(30 * 24 * 3600);
 /// The message of the status a failed store answers.
 pub(super) const STATE_WRITE_FAILED: &str = "state-write-failed";
 
+/// Why nothing could ever serve a job: the detail of its `no-capable-host` refusal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Refused {
+    /// No host and no catalog could ever serve the job.
+    NoCapableHost,
+    /// The job runs in a VM whose guest image is this one, no catalog could serve it, and no host
+    /// that is not leaving reports a VM slot and an image of this image's digest.
+    NoHostHoldsImage(VmImage),
+}
+
 /// Whether anything could ever serve a job (design section 5.6, step 2).
 #[tonic::async_trait]
 pub(crate) trait Admission: Send + Sync {
-    /// `false` only when no host and no catalog could ever serve `wanted`: a busy or silent
+    /// [`Refused`] only when no host and no catalog could ever serve `wanted`: a busy or silent
     /// host counts, a tainted one too (its taint ends), a departing one does not, and a catalog not yet read may
     /// offer. A job that asks for host `isolation` can only be served by a host that reported
     /// it runs host jobs; a catalog is never offered it, as a machine not launched yet has
     /// reported nothing.
-    async fn can_ever_serve(&self, wanted: &Requirements, isolation: Isolation) -> bool;
+    async fn can_ever_serve(
+        &self,
+        wanted: &Requirements,
+        isolation: Isolation,
+    ) -> Result<(), Refused>;
 }
 
 /// The state of the submit group: the ceiling and the admission source, once served.
@@ -268,12 +285,19 @@ fn refused(fault: Fault) -> Status {
     }
 }
 
-/// The answer to a job nothing could ever serve.
-fn no_capable_host() -> Status {
-    refusal_status(
-        RefusalCode::NoCapableHost,
-        "no host and no catalog could ever serve the job",
-    )
+/// The answer to a job nothing could ever serve, for the reason `why`: for a VM job no host
+/// holds the guest image of, its detail names the image's digest (never its name, a value of
+/// the request that a digest alone identifies).
+fn no_capable_host(why: &Refused) -> Status {
+    const ANY: &str = "no host and no catalog could ever serve the job";
+    let detail = match why {
+        Refused::NoCapableHost => ANY.to_owned(),
+        Refused::NoHostHoldsImage(image) => format!(
+            "{ANY}: no host reports a VM slot and the guest image {}",
+            image.digest()
+        ),
+    };
+    refusal_status(RefusalCode::NoCapableHost, detail)
 }
 
 /// The refusal of a job id that names a different job, or another client's job.
@@ -339,8 +363,8 @@ pub(super) async fn submit_job(
         let asked = served.admission.0.can_ever_serve(&valid.wanted, isolation);
         let (servable, took) = meter.timed_await(asked).await;
         meter.sink().submit_phase(SubmitPhase::Admission, took);
-        if !servable {
-            return Err(no_capable_host());
+        if let Err(why) = servable {
+            return Err(no_capable_host(&why));
         }
     }
     let new = NewJob {
@@ -358,8 +382,9 @@ pub(super) async fn submit_job(
     let inserting = meter.clone();
     let (inserted, statuses) = api
         .on_tables(move |jobs| {
-            let (inserted, took, checkout) =
-                inserting.timed_checkouts(|| jobs.insert_queued_classed(new, class, stored));
+            let (inserted, took, checkout) = inserting.timed_checkouts(|| {
+                js_state::named(SUBMIT, || jobs.insert_queued_classed(new, class, stored))
+            });
             let sink = inserting.sink();
             sink.submit_phase(SubmitPhase::InsertCheckout, checkout);
             sink.submit_phase(

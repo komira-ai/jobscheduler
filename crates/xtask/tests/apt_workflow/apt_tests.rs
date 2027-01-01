@@ -73,8 +73,14 @@ const DEFECTS: &[(&str, &str, &str, &str)] = &[
     // needs and ifs
     (
         "testing-apt-read",
+        "needs: [plan, publish, deploy-tool, beta-linux-arm64]",
+        "needs: [plan, publish, beta-linux-arm64]",
+        "testing-apt-read: needs are not",
+    ),
+    (
+        "testing-apt-read",
+        "needs: [plan, publish, deploy-tool, beta-linux-arm64]",
         "needs: [plan, publish, deploy-tool]",
-        "needs: [plan, publish]",
         "testing-apt-read: needs are not",
     ),
     (
