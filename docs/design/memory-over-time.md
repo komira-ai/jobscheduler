@@ -11,8 +11,12 @@ memory and the swap in use it reports (step 1c, komira-ai/jobscheduler#1315).
 
 **The charge, now.** A judged host's memory is the exact sum of its jobs' memory curves, each read at the job's own age, with
 the host's other leases and one signed correction of its reading ([curve-sum.md](curve-sum.md); section 2 here). A class's curve
-is 128 points and a period; each point is the recency-weighted mean of the kept runs still running there, and a run that ended is
-left out of the points past its end; nothing is added to it. The charges this page designed first are
+is 128 points and a period; each point of a job's own class's curve is the recency-weighted mean of the kept runs still running
+there, and a run that ended is left out of the points past its end; nothing is added to it. A job whose own class has no run is
+read by another class's curve, each point the larger of two figures: the unweighted 90th percentile there (for memory the
+largest, over the lengths the runs reach past the point, of the 90th percentile over the runs at least that long; for CPU the
+90th percentile over the kept runs still running there) and the weighted mean the class's own curve holds there, so a point
+is never below what the class's own reading gives ([curve-sum.md](curve-sum.md)). The charges this page designed first are
 replaced, in order: one remaining-peak number per job, a 90th-percentile row at each of 65 slots (then 120, the last 56 spans
 of 32 s), the mean charge of recency-weighted remaining rows with the host's residual `R` and a report floor. Where a section
 below still describes one of them it says so; the measurements it carries stand.
@@ -294,7 +298,9 @@ Which hosts take it:
   the compressor and no reading yet is judged by its sum with no host term.
 
 The terms, in short:
-- each job is its class's curve read at the job's own age: at each point, the recency-weighted mean (the profile's decay
+- each job is its class's curve read at the job's own age (for a job whose own class has no run, the curve of its target,
+  kind or fallback class, each point the larger of its 90th percentile and the weighted mean below,
+  [curve-sum.md](curve-sum.md)): at each point, the recency-weighted mean (the profile's decay
   weights, 6 h half-life, the newest 64 runs) of what the kept runs still running there held (a class's curve is 128 points
   of a period of 1 s or a power of two of seconds), a run that had ended before a point left out of it, never counted 0; as
   a run that reached a point was at least that long, the figure at a point is the same whatever the job's age, so the term

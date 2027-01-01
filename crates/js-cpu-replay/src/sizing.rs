@@ -4,11 +4,15 @@
 //! trace's class indices instead of a job record: the CPU of `cpu_of` (the learned CPU of the
 //! job's class, else of its fallback class, else of its client's whole history, held to a
 //! quarter of the host and at least a quarter core; the cold CPU when none has a sample),
-//! the memory of `size_of`, and the run `run_of` teaches. A run's contention is what the
-//! replay modelled for it (the time it was slowed, over its wall time), so a slowed run can
-//! only raise its class, as on the farm. No job is held at a CPU ceiling (no `cpu.max`). A
-//! run is taught with its recorded peak only by a sizer [`Sizer::with_peaks`] made, as `run_of`
-//! taught it under the heavy-tail rule; otherwise without, as `run_of` teaches it.
+//! the memory of `size_of`, and the run `run_of` teaches. One step differs: the placer books a
+//! fallback or client class at the larger of its own booking and the same booking at the 90th
+//! percentile of its runs' mean CPU (`JobSizes::cpu_of`), while this sizer still books them at the
+//! median, as it does the job's own class. A run's
+//! contention is what the replay modelled for it (the time it was slowed, over its wall time),
+//! so a slowed run can only raise its class, as on the farm. No job is held at a CPU ceiling
+//! (no `cpu.max`). A run is taught with its recorded peak only by a sizer [`Sizer::with_peaks`]
+//! made, as `run_of` taught it under the heavy-tail rule; otherwise without, as `run_of`
+//! teaches it.
 
 use js_sched_placer::sizes::{DEFAULT_COLD_CPU_MILLIS, DEFAULT_COLD_MEMORY_BYTES};
 use js_sizing::{
@@ -60,7 +64,9 @@ pub struct Sizer {
     bounds: Bounds,
     /// Whether a run is taught with its recorded peak, as the placer taught it under the
     /// heavy-tail rule: a class whose peaks are a heavy tail then books them. Without, every
-    /// class books the median of its runs' means, as the placer does.
+    /// class books the median of its runs' means, as the placer does for the job's own class (the
+    /// placer books a fallback or client class at least at the 90th percentile, this sizer at the
+    /// median).
     peaks: bool,
 }
 
@@ -98,7 +104,9 @@ impl Sizer {
         }
     }
 
-    /// The CPU `job` books on `day` (`JobSizes::cpu_of`).
+    /// The CPU `job` books on `day` (`JobSizes::cpu_of`): the median of the runs' mean CPU of the
+    /// class that has runs, also for a fallback or client class, which the placer books at least
+    /// at the 90th percentile.
     fn cpu(&self, job: &Job, day: Day) -> u64 {
         let share = u64::from(self.bounds.node_cpu_millis) / HOST_CPU_SHARE / CPU_STEP * CPU_STEP;
         let keys = [Some(job.class), job.fallback, Some(job.client)];

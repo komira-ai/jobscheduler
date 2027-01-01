@@ -272,11 +272,13 @@ fn action_key(target: &str, test: &str) -> String {
 /// 1 GiB) and one of `big`'s (10 s at 16 cores). A new compile of `lib` is read by its target, the
 /// `old` run: five points of 1,000 millicores, and ten of 1 GiB, under `on`, `shadow` and `off`,
 /// and it has no kind curve to record, its kind not being the one it is read by. A new compile of
-/// a target that has never run is read by the kind under `on`, the mean of the two runs, between
-/// a core and 16 (and has that kind curve to record), has no curve under `shadow` (but records
-/// the kind curve) and nothing under `off`. Catches a new action's CPU read from its kind while
-/// its target class has runs, a target read only under one kind mode, a kind curve recorded for a
-/// job its target reads, and a stand-in read when the mode does not book by it.
+/// a target that has never run is read by the kind under `on`, at the nearest-rank 90th
+/// percentile of the kind's two runs (the second smallest of two), 16 cores at every point (and
+/// has that kind curve to record), has no curve under `shadow` (but records the kind curve) and
+/// nothing under `off`. Catches a stand-in read at the mean of the kind's runs, not its 90th
+/// percentile, a new action's CPU read from its kind while its target class has runs, a target
+/// read only under one kind mode, a kind curve recorded for a job its target reads, and a
+/// stand-in read when the mode does not book by it.
 #[test]
 fn a_class_with_no_run_is_read_by_its_target_and_by_its_kind_only_when_its_target_has_none() {
     for kinds in [KindCurves::On, KindCurves::Shadow, KindCurves::Off] {
@@ -318,13 +320,9 @@ fn a_class_with_no_run_is_read_by_its_target_and_by_its_kind_only_when_its_targe
         match kinds {
             KindCurves::On => {
                 assert!(cpu.has_run);
-                let mixed = booked.expect("the kind books it");
-                assert_eq!(mixed.len(), 5);
-                assert!(
-                    mixed.iter().all(|value| (1_001..16_000).contains(value)),
-                    "{mixed:?}"
-                );
-                assert_eq!(recorded, Some(mixed));
+                let kind = booked.expect("the kind books it");
+                assert_eq!(kind, vec![16_000; 5], "{kinds:?}");
+                assert_eq!(recorded, Some(kind), "{kinds:?}");
             }
             KindCurves::Shadow => {
                 assert_eq!((cpu.has_run, booked), (false, None));
@@ -665,8 +663,10 @@ fn a_job_of_an_action_with_cpu_runs_is_read_by_it_alone_past_its_runs() {
 /// kind class's curve gone from the cache (as when the profiles' bound has dropped it, which it
 /// does to no class before its target class's), a new compile of `lib` is read by its target
 /// class's curve, ten points that its kind's longer curve does not follow, and its flat figure is
-/// its target class's mean, 2 GiB, not the target kind class's most, 3 GiB. Catches the most of
-/// the class that ended the chain charged to a job a class before it reads, and a class after the
+/// its target class's 90th percentile (the nearest rank, the larger of its two peaks), 3 GiB;
+/// the target kind class's most is 3 GiB too, so the figure no longer tells the two classes apart
+/// and the curve's length and the flat figure together show the chain's end. Catches a flat
+/// figure that is the mean, 2 GiB, not the stand-in's 90th percentile, and a class after the
 /// end read.
 #[test]
 fn a_class_that_measured_its_memory_and_kept_no_curve_ends_the_chain_after_a_class_with_one() {
@@ -693,5 +693,5 @@ fn a_class_that_measured_its_memory_and_kept_no_curve_ends_the_chain_after_a_cla
     let memory = memory.expect("bounds are known");
     assert!(memory.has_run);
     assert_eq!(memory.curve.map(|curve| curve.values().len()), Some(10));
-    assert_eq!(memory.flat, 2 * GIB);
+    assert_eq!(memory.flat, 3 * GIB);
 }

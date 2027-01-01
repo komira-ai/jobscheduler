@@ -95,8 +95,10 @@ to 288 runs reached (the heavy mode that came back), plus 128 MiB, rounded up to
 its last 256 that reached its booking, and its kill floor), from its first run on, whatever their number or spread. The kind's maximum and the client's no longer apply to it, and the
 estimator's own rules for mixed runs (the largest of 32 samples over 4x their median books at least the default) and for fewer than
 `N_MIN` samples no longer hold a job class at the cold size: the placer does not call `Summaries::estimate` for memory. A class with
-no run of its own books its fallback class's typical run (`Summaries::median_memory`: `1.2 x` the median peak of the kind's last 32 runs
-plus 128 MiB, rounded up to 256 MiB, at least 1 GiB, and the kind's kill floor only while the kind's kills are frequent, 7.8), else the same figure of the whole history of its client
+no run of its own books the larger of the 90th percentile of its fallback class's runs and that class's typical run
+(`Summaries::stand_in_memory`: `1.2 x` the nearest-rank 90th percentile, the `ceil(0.9 x n)`-th smallest, of the peaks of the
+kind's last 32 runs plus 128 MiB, rounded up to 256 MiB, or the same with their median, `Summaries::median_memory`, whichever is
+larger, at least 1 GiB, and the kind's kill floor only while the kind's kills are frequent, 7.8), else the same figure of the whole history of its client
 on its platform (a third key every run of the client but a memory kill teaches), else the cold size, and at least its own kill floor.
 A fallback whose figure reaches the host is no fallback. Only a client with no fresh run at all books the cold size: `server.cold_cpu_millis` and
 `server.cold_memory_bytes` (or their flags), each one left out its default: 22 cores and 4 GiB; a job whose `os` constraint the server names
@@ -317,11 +319,17 @@ the job's history key (`JobSpec.history_key`, the target's path and the action's
 - **Booking.** A job whose own class has a fresh memory sample books what its own runs ask for (`1.2 x` the 95th percentile of
   the peaks of its last 32 runs, or the heavy mode that came back over its last 256 if higher, plus 128 MiB, from the first run
   on, whatever their number or spread) and its own kill floor. A job
-  whose own class has no run books its fallback class's typical run (`1.2 x` the median peak of the kind's last 32 runs plus
-  128 MiB, at least 1 GiB, and the kind's kill floor only while the kind's kills are frequent) and its own kill floor. A fallback class with no fresh
+  whose own class has no run books the larger of the 90th percentile of its fallback class's runs and that class's typical run
+  (`Summaries::stand_in_memory`: `1.2 x` the nearest-rank 90th percentile, the `ceil(0.9 x n)`-th smallest, of the peaks of the
+  kind's last 32 runs plus 128 MiB, or the same with their median (`Summaries::median_memory`), whichever is larger, at least
+  1 GiB, and the kind's kill floor only while the kind's kills are frequent) and its own kill floor. A fallback class with no fresh
   run (none, idle over 60 days, or one whose runs reach the host) is no fallback: the client's whole history on the job's platform
   stands in its place, and the cold size only when the client has no fresh run either. Its CPU is its own class's learned CPU when
-  it has a CPU sample, else the fallback class's, else the client's.
+  it has a CPU sample, else the fallback class's, else the client's. For its own class that is the class's CPU booking
+  (`Summaries::cpu`); for the fallback class or the client it is the larger of that booking and the same booking with the
+  nearest-rank 90th percentile of the runs' means as its base in place of their median, the heavy tail judged against that
+  percentile (`Summaries::stand_in_cpu`). The class's own booking can be the larger when its heavy tail fires and the percentile
+  base switches the tail off.
 - **The target class.** A job that sends a history key and a `size-class` label has a third class, its target class: the class
   the label names, under the same client and platform, when that is not its own class. Every run is taught to it too. A build
   farm sends the action's target, kind and output path as the history key and the target and kind as the label, so the target
@@ -330,24 +338,41 @@ the job's history key (`JobSpec.history_key`, the target's path and the action's
 - The CPU curves follow the rule of the mean memory charge, not the booking's. While profiles are kept, each run also teaches
   its target class's and its fallback class's profiles. A job whose own class has no curve (no CPU run kept) books its target
   class's curve when that has one, in every kind mode; else it has its fallback class's curve when that has one: recorded under
-  `--placement-kind-curves shadow`, booked under `on` (`placement-profiles-live.md`, section 4, "The kind's curve"). Its flat
-  CPU on a curve host, while it has no curve, is likewise the first of its own class's, its target class's, its fallback
-  class's and its client's that has a CPU sample.
+  `--placement-kind-curves shadow`, booked under `on` (`placement-profiles-live.md`, section 4, "The kind's curve"). A curve
+  of a class other than the job's own is read at each point at the larger of two figures (`ClassCurve::stand_in_at`): the
+  nearest-rank 90th percentile, unweighted, at that point (for CPU over the kept runs still running there; for memory the
+  largest, over the lengths the kept runs reach past the point, of the percentile over the runs at least that long), and the
+  point the class's own reading gives there (`ClassCurve::at`: the recency-weighted mean of the runs still running for CPU, the
+  largest weighted mean over the run-length cohorts for memory). The weighted mean is the larger where the heavy runs are few
+  (under a tenth) and recent, which weigh the most. Its flat CPU on a curve host, while it has no
+  curve, is likewise the first of its own class's, its target class's, its fallback class's and its client's that has a CPU
+  sample, the median of the runs' means for its own class and, for any other, the larger of that median and the 90th percentile
+  of them (`Summary::stand_in_curve_cpu_millis`).
 - The kill floor of the job's own class applies on every path. The fallback's own floor is part of what the fallback asks for
   only while the fallback's kills are frequent: while it is raise-only, after two kill events within 256 of its runs, for 7 days
   after the second. A kill belongs to the key that was killed: one kill of one target, at a booking that is no limit on the farm's
   hosts, held every new target of its kind at twice that booking (`busybox_pin` at 8 GiB, twice the 4 GiB cold size, while its
   runs peaked at 1.2 to 3.0 GiB, and `mojo_compile` at 19.5 GiB while its new targets' runs peaked under 3.2 GiB) for as long as
   the floor stood, at least 256 runs and 7 days.
-- The fallback's memory is the kind's median run with a margin, not its largest peak, and not the cold memory for a kind whose
-  peaks are spread. It books only a target with no run of its own, that is its first job; one run of its own takes it over. The
-  maximum was the rule before, and it booked every new target at its kind's heaviest: after a build farm renamed its history keys,
+- The fallback's memory is the larger of the 90th percentile of the kind's runs and the kind's median run, each with the
+  margin, not its largest peak, and not the cold memory for a kind whose peaks are spread. Over the same last 32 samples the
+  90th percentile is never below the median, so for the flat memory booking it is the 90th percentile figure; the code still
+  takes the larger (`stand_in_figure`, one function for every stand-in figure). It books only a target with no run of its own,
+  that is its first job; one run of its own takes it over. The 90th percentile is one constant (`js_sizing::STAND_IN_PERMILLE`),
+  for memory and CPU, the flat figure and the curve, not a setting. The median alone was the rule before it: a new target
+  heavier than its kind's middle was booked far below its use until its first run ended, and on the farm many new targets'
+  compiles were placed on one host together at that figure (observed on the farm, not from a named query: coverage compiles
+  booked about 4.5 GB that used 10 to 17 GB, per-test compiles booked 9 to 14 GB that used 18 to 34 GB), filling its swap. The
+  90th percentile of the last 32 runs books for the kind's heavier targets and still leaves out up to three outlier runs among
+  the 32. The larger-of rule exists because the 90th percentile alone can be below the class's own recency-weighted reading
+  at a curve point, and below the mean of its peaks, when a kind's heavy runs are few and its recent ones: a stand-in then
+  booked less than a job of the class itself. The maximum was the rule before the median, and it booked every new target at its kind's heaviest: after a build farm renamed its history keys,
   most keys were new, a `check` whose runs peaked at 0.27 GiB was booked 8.75 GiB and a `mojo_compile` 19.5 GiB, and its hosts sat
   at 238 of 250 GiB booked with 77 to 91 GiB in use, refusing jobs for booked memory while under a fifth of their CPU and memory was
-  in use. A target that needs more than its kind's typical run is not held to it: the booking is no limit, placement counts the
+  in use. A target that needs more than its kind's stand-in figure is not held to it: the booking is no limit, placement counts the
   host's measured memory (`max(sum of bookings, working set + bookings of jobs the working set does not cover yet)`), and its first
   run raises it at once. A kill still raises the target and the kind (their kill floors); the kind's floor books a new target only
-  while the kind's kills are frequent (above). A kind whose typical run with the margin
+  while the kind's kills are frequent (above). A kind whose stand-in figure with the margin
   reaches the host is no fallback at all (7.9 has the farm's numbers). A client that runs such a target as a step of a kind of
   small steps names it a kind of its own.
 - **Measuring.** Each placement of a job that booked nothing is logged with what sized it: `class` (its own class's estimate),
@@ -396,10 +421,11 @@ busy at about those means. A measurement above them (a job bursting past its boo
 at 1: between-burst room is not released. With no measurement of a host yet, the bookings are all the host is charged, so a host
 takes up to its slack in bookings, which are means.
 
-**Unknown jobs.** A class with no CPU history books its kind's learned CPU, else its client's, and only a client with no history
+**Unknown jobs.** A class with no CPU history books its kind's learned CPU, else its client's (the larger of its booking and the same booking with the 90th percentile of their
+runs' means as its base, 7.8), and only a client with no history
 at all books the cold CPU: by default 22 cores, held at a quarter of the largest host, the most any class books. Its first run is
 therefore placed with room for the most cores a class may use, and one run is enough to learn its mean. An unknown job's memory is
-its kind's or its client's median run with the margin (7.8), else the cold 4 GiB, until its first run; then the high end of its own peaks with the margin (7.7). Both are raised by a kill's floor (a booking, not a limit on the job): its own, and its kind's while the kind's kills are frequent.
+its kind's or its client's stand-in figure with the margin (7.8: the larger of the 90th percentile run and the median run), else the cold 4 GiB, until its first run; then the high end of its own peaks with the margin (7.7). Both are raised by a kill's floor (a booking, not a limit on the job): its own, and its kind's while the kind's kills are frequent.
 
 **The history from before.** Every run a server rebuilds at its first start after the change has a mean: its CPU time over its wall
 time, from its job record. A server re-derives each run's sample from its job record as the run's mean when it reads the ended jobs after its start; there
@@ -541,7 +567,8 @@ its jobs by their class's curve at the job's own age, summed exactly, with the h
 ([curve-sum.md](curve-sum.md)). The stored booking above stays what the allocation, the agent's `cpu.weight` and every other host
 use. Only a job with no curve is charged a flat figure there: for CPU, for 62 s, the median of the class's runs' mean CPU as
 sampled (`Summary::curve_cpu_millis`, with no 250 m step and no ceiling but the host's cores); for memory, for as long as the
-job runs, the plain mean of the class's last 32 peaks, with no margin and no 1 GiB least, except that a job whose memory chain ends, before any curve, at a class that kept no run but whose runs measured a memory figure is
+job runs, the plain mean of the class's last 32 peaks, with no margin and no 1 GiB least; each the larger of that and the 90th percentile of the same samples
+(`Summary::stand_in_curve_cpu_millis`, `Summaries::stand_in_memory_charge`) when the class is not the job's own (7.8), except that a job whose memory chain ends, before any curve, at a class that kept no run but whose runs measured a memory figure is
 charged the largest of that class's last 32 peaks ([curve-sum.md](curve-sum.md), section 3). Whichever a job's memory term is, it is
 at least its own class's lower bound from its cancelled runs, and a class whose runs measured their memory only by such bounds
 ends the chain at its bound (7.7, "A run cancelled or lost"). A job that named its memory is charged its booking for its life, and a

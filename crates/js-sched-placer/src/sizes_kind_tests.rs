@@ -123,8 +123,14 @@ fn a_thin_class_with_a_kind_that_has_a_curve_books_the_kinds_curve() {
 /// when its kind has no curve: a kind of one run (none scored), a kind of 23 (15 scored, short of
 /// 16) and a kind whose curve predicts no better than its flat level (runs flat at one core or
 /// two, by turns) each give the kind curve, booked and recorded; a kind with no profile, and one
-/// whose runs recorded no series, give none. Catches a kind curve the checks still gate, and one
-/// read for a kind that has kept no run.
+/// whose runs recorded no series, give none. A thin class has no run of its own, so it is read by
+/// the 90th percentile of the kind's runs at each point, not by their mean: the runs of `single`
+/// and `short` are alike, so that is the kind's own curve; the 24 runs of `level` are 12 at one
+/// core and 12 at two, whose mean is 1500 m but whose 22nd smallest (`ceil(0.9 x 24)`) is 2000 m,
+/// so the thin class books two cores at each of the ten points, booked and recorded, where the
+/// kind's own class books 1500 m. Catches a kind curve the checks still gate, one read for a kind
+/// that has kept no run, and a thin class read by the kind's mean where it should be read by the
+/// 90th percentile.
 #[test]
 fn a_thin_class_books_its_kinds_curve_whatever_the_kinds_checks() {
     let tables = Tables::new();
@@ -136,6 +142,16 @@ fn a_thin_class_books_its_kinds_curve_whatever_the_kinds_checks() {
     for kind in ["single", "short", "level"] {
         let got = curves_of(&sizes, &tables, ("cold", kind));
         let curve = class_curve(&sizes, &tables, kind);
+        let curve = if kind == "level" {
+            assert_eq!(
+                curve.values(),
+                [1500; 10],
+                "the kind's own class books the mean"
+            );
+            JobCurve::new(1_000, 0, vec![2_000; 10])
+        } else {
+            curve
+        };
         assert_eq!(got.booked.as_ref(), Some(&curve), "{kind}");
         assert_eq!(got.kind, Some(curve), "{kind}");
     }

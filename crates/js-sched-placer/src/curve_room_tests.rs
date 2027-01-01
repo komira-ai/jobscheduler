@@ -33,6 +33,8 @@ mod own_short;
 mod own_use;
 #[path = "recorder_cpu_tests.rs"]
 mod recorder;
+#[path = "curve_stand_in_tests.rs"]
+mod stand_in;
 #[path = "curve_room_sum_tests.rs"]
 mod sum;
 #[path = "curve_target_tests.rs"]

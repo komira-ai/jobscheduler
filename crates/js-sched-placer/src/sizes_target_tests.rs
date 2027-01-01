@@ -275,14 +275,16 @@ fn a_node_pressure_kill_is_scored_in_the_target_class_s_check_too() {
 }
 
 /// Asserts that a target class with a profile and no kept memory run charges nothing by rows and
-/// gives a new key its mean peak: runs of three actions that peaked at 3 GiB and 5 GiB (two
-/// compiles of `sdk_exec`) and 1 GiB (one of another target) and recorded no memory series leave
-/// seven classes with a profile (three action keys, two targets and their two target kind classes)
-/// and none with a memory run;
-/// the `sdk_exec` target has no memory charge and an unscored memory basis, and a compile of
-/// `sdk_exec` that never ran has the target's mean peak of 4 GiB as its flat figure, not the
-/// 3 GiB mean of the whole client. Catches a target class that is read as a source of rows
-/// when it kept no run, and a flat figure read from the client's history ahead of the target's.
+/// gives a new key its 90th percentile peak: runs of three actions that peaked at 3 GiB and 5 GiB
+/// (two compiles of `sdk_exec`) and 1 GiB (one of another target) and recorded no memory series
+/// leave seven classes with a profile (three action keys, two targets and their two target kind
+/// classes) and none with a memory run; the `sdk_exec` target has no memory charge and an unscored
+/// memory basis, and a compile of `sdk_exec` that never ran has the target's nearest-rank 90th
+/// percentile peak as its flat figure, no margin: the 2nd smallest of two peaks, 5 GiB (not their
+/// 4 GiB mean). The client's own history keeps its plain mean of 3 GiB, which no job is booked
+/// by. Catches a target class that is read as a source of rows when it kept no run, a flat figure
+/// of a class other than the job's own read as the mean and not the 90th percentile, and a flat
+/// figure read from the client's history ahead of the target's.
 #[test]
 fn a_target_class_with_no_memory_run_gives_a_new_key_its_mean_peak() {
     let tables = Tables::new();
@@ -307,7 +309,7 @@ fn a_target_class_with_no_memory_run_gives_a_new_key_its_mean_peak() {
     let job = queued_spec(&tables, "q6-new", spec("test_run_sql_q6"));
     let keys = JobSizes::mean_keys_of(&job);
     assert_eq!(keys.target, Some(target));
-    assert_eq!(sizes.mean_memory_of(&keys, Day(0)), Some(4 * GIB));
+    assert_eq!(sizes.mean_memory_of(&keys, Day(0)), Some(5 * GIB));
     let client = JobSizes::client_key_of(&job);
     assert_eq!(sizes.class_mean_memory_of(&client, Day(0)), Some(3 * GIB));
 }

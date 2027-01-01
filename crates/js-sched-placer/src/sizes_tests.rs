@@ -963,5 +963,8 @@ mod at_booking;
 #[path = "sizes_signal_tests.rs"]
 mod signal;
 
+#[path = "sizes_stand_in_tests.rs"]
+mod stand_in;
+
 #[path = "sizes_swap_tests.rs"]
 mod swap;

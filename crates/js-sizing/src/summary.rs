@@ -46,6 +46,27 @@ pub const TAIL_PERMILLE: usize = 900;
 /// outlier run no longer holds the key's booking up. A heavy mode older than these 32 still
 /// books while runs in two chunks of the long span reached it ([`Summary::returning_max`]).
 pub(crate) const PEAK_PERMILLE: usize = 950;
+/// The percentile, in thousandths, at which a class is read for a job whose own class has no run
+/// of its own (the class stands in for the job's): the 90th, nearest rank (the
+/// `ceil(0.9 x n)`-th smallest), of its last 32 memory samples
+/// ([`Summaries::stand_in_memory`](crate::Summaries::stand_in_memory)), of its runs' mean CPU
+/// ([`Summaries::stand_in_cpu`](crate::Summaries::stand_in_cpu)) and, at each point of its curve,
+/// of its kept runs still running there, for memory the largest such percentile over the runs at
+/// least as long as one of them ([`ClassCurve::stand_in_at`](crate::ClassCurve::stand_in_at));
+/// each never below the class's own figure at the same place (`stand_in_figure`).
+pub const STAND_IN_PERMILLE: usize = 900;
+
+/// What a class books for a job whose own class has no run of its own, which it stands in for:
+/// the larger of `percentile`, its [`STAND_IN_PERMILLE`]th percentile figure, and `typical`, the
+/// figure the class books for a job of its own at the same place (the median of its last 32
+/// memory samples or of its runs' mean CPU for a flat figure, the mean of its last 32 samples for
+/// the flat charge on a curve host, the weighted mean at a point of its curve). A stand-in books
+/// at least the 90th percentile and never below the class's own figure, which can be the larger
+/// where the class's heavy runs are its recent ones and weigh the most. `None` is below any
+/// figure.
+pub(crate) fn stand_in_figure<T: Ord>(percentile: T, typical: T) -> T {
+    percentile.max(typical)
+}
 /// The fewest of a key's last 32 CPU samples that must carry a peak before its tail is
 /// judged: below it the key books the median of its means, whatever its peaks.
 pub const TAIL_MIN_PEAKS: usize = 5;
@@ -640,10 +661,10 @@ impl Summary {
     /// What a typical recent sample asks for: the median of the last 32 memory samples (the
     /// middle one, the larger of the two middle ones for an even count; kills and held samples
     /// as recorded) with the usual margin: `round_up(1.2 * median + 128 MiB)`, at least
-    /// [`MIN_MEMORY`]; `None` when the summary holds no memory sample. The figure of a key that
-    /// stands in for others, so its floor counts only while its kills are frequent, while it is
-    /// raise-only on `now` (two own-limit kill events within [`KILL_WINDOW_RUNS`] runs, for
-    /// [`RAISE_ONLY_DAYS`] days): a kill raises the key that was killed, not every key it
+    /// [`MIN_MEMORY`]; `None` when the summary holds no memory sample. Its floor counts only
+    /// while its kills are frequent, while it is raise-only on `now` (two own-limit kill events
+    /// within [`KILL_WINDOW_RUNS`] runs, for [`RAISE_ONLY_DAYS`] days), as for a stand-in
+    /// ([`Summary::stand_in_memory`]): a kill raises the key that was killed, not every key it
     /// stands in for.
     pub(crate) fn median_memory(&self, bounds: &Bounds, now: Day) -> Option<u64> {
         let floor = if self.raise_only(now) {
@@ -657,6 +678,45 @@ impl Summary {
                 .max(floor)
                 .max(MIN_MEMORY)
         })
+    }
+
+    /// What a job of a class with no run of its own books from this one, which stands in for it
+    /// ([`stand_in_figure`]): the larger of [`Summary::median_memory`] and the same figure with
+    /// the [`STAND_IN_PERMILLE`]th percentile of the last 32 memory samples
+    /// ([`Summary::stand_in_sample`]) in place of their median, `round_up(1.2 * p90 + 128 MiB)`,
+    /// at least [`MIN_MEMORY`], and the floor only while the summary is raise-only on `now`;
+    /// `None` when the summary holds no memory sample.
+    pub(crate) fn stand_in_memory(&self, bounds: &Bounds, now: Day) -> Option<u64> {
+        let floor = if self.raise_only(now) {
+            round_up(self.floor(bounds), MEMORY_STEP)
+        } else {
+            0
+        };
+        let percentile = self.stand_in_sample().map(|high| {
+            round_up(sized(high), MEMORY_STEP)
+                .max(floor)
+                .max(MIN_MEMORY)
+        });
+        stand_in_figure(percentile, self.median_memory(bounds, now))
+    }
+
+    /// The flat figure of the memory charge of a job whose own class has no run of its own, from
+    /// this one, which stands in for it ([`stand_in_figure`]): the larger of the
+    /// [`STAND_IN_PERMILLE`]th percentile of the last 32 memory samples
+    /// ([`Summary::stand_in_sample`]) and their mean ([`Summary::mean_memory`]), with no margin,
+    /// step, least booking or floor; `None` when the summary holds no memory sample.
+    pub(crate) fn stand_in_charge(&self) -> Option<u64> {
+        stand_in_figure(self.stand_in_sample(), self.mean_memory())
+    }
+
+    /// The nearest-rank [`STAND_IN_PERMILLE`]th percentile of the last 32 memory samples (the
+    /// `ceil(0.9 x n)`-th smallest; kills and held samples as recorded), with no margin, step,
+    /// least booking or floor; `None` when the summary holds no memory sample.
+    pub(crate) fn stand_in_sample(&self) -> Option<u64> {
+        let samples = self.recent_samples();
+        // The rank is 0 only for no sample, where the empty list has nothing at 0 either.
+        let rank = (samples.len() * STAND_IN_PERMILLE).div_ceil(1000);
+        samples.get(rank.saturating_sub(1)).copied()
     }
 
     /// The flat figure of the mean memory charge (`docs/design/memory-host-charge.md`, section
@@ -695,7 +755,21 @@ impl Summary {
     /// at least [`TAIL_MIN_PEAKS`] of its last 32 samples carry a peak and the percentile of
     /// those peaks is over [`TAIL_RATIO`] times the median booking.
     pub(crate) fn cpu(&self, bounds: &Bounds) -> u32 {
-        let median = self.median_cpu(bounds);
+        self.cpu_at(bounds, 500)
+    }
+
+    /// What a job of a class with no CPU sample of its own books from this one, which stands in
+    /// for it, in millicores ([`stand_in_figure`]): the larger of [`Summary::cpu`] and the same
+    /// figure with the [`STAND_IN_PERMILLE`]th percentile of the recent runs' means in place of
+    /// their median (the heavy tail then judged against that percentile).
+    pub(crate) fn stand_in_cpu(&self, bounds: &Bounds) -> u32 {
+        stand_in_figure(self.cpu_at(bounds, STAND_IN_PERMILLE), self.cpu(bounds))
+    }
+
+    /// [`Summary::cpu`] with the `permille`th percentile of the recent runs' means as its base,
+    /// which the heavy tail of their peaks is judged against.
+    fn cpu_at(&self, bounds: &Bounds, permille: usize) -> u32 {
+        let base = self.base_cpu(bounds, permille);
         let kept = self.cpu_n.min(RING as u64) as usize;
         let mut peaks: Vec<u32> = self.cpu_peak_ring[..kept]
             .iter()
@@ -703,13 +777,13 @@ impl Summary {
             .filter(|peak| *peak > 0)
             .collect();
         if peaks.len() < TAIL_MIN_PEAKS {
-            return median;
+            return base;
         }
         let tail = percentile(&mut peaks, TAIL_PERMILLE);
-        if tail > median.saturating_mul(TAIL_RATIO) {
+        if tail > base.saturating_mul(TAIL_RATIO) {
             Self::booking(tail, bounds)
         } else {
-            median
+            base
         }
     }
 
@@ -718,28 +792,52 @@ impl Summary {
     /// peaks); [`COLD_CPU_MILLIS`] (at most the node's CPUs) while there is no CPU sample.
     #[must_use]
     pub fn curve_cpu_millis(&self, bounds: &Bounds) -> u32 {
+        self.curve_cpu_at(bounds, 500)
+    }
+
+    /// What a job of a class with no CPU sample of its own is charged flat by a curve host from
+    /// this one, which stands in for it, in millicores: the larger of
+    /// [`Summary::curve_cpu_millis`] and the same figure with the [`STAND_IN_PERMILLE`]th
+    /// percentile of the recent runs' means in place of their median.
+    #[must_use]
+    pub fn stand_in_curve_cpu_millis(&self, bounds: &Bounds) -> u32 {
+        stand_in_figure(
+            self.curve_cpu_at(bounds, STAND_IN_PERMILLE),
+            self.curve_cpu_millis(bounds),
+        )
+    }
+
+    /// The `permille`th percentile of the recent runs' means, as sampled; [`COLD_CPU_MILLIS`] (at
+    /// most the node's CPUs) while there is no CPU sample.
+    fn curve_cpu_at(&self, bounds: &Bounds, permille: usize) -> u32 {
         if !self.has_cpu_sample() {
             return COLD_CPU_MILLIS.min(bounds.node_cpu_millis);
         }
-        self.median_of_means()
+        self.percentile_of_means(permille)
     }
 
-    /// The median of the recent runs' mean CPU, in millicores, as sampled.
-    fn median_of_means(&self) -> u32 {
+    /// The nearest-rank `permille`th percentile of the recent runs' mean CPU, in millicores, as
+    /// sampled: the median at 500.
+    fn percentile_of_means(&self, permille: usize) -> u32 {
         let kept = self.cpu_n.min(RING as u64) as usize;
         let mut means = self.cpu_ring[..kept].to_vec();
-        percentile(&mut means, 500)
+        percentile(&mut means, permille)
     }
 
     /// The median (P50) of the recent samples' means rounded up to 250 m, between
     /// [`CPU_MIN_MILLIS`] and the node's CPUs; [`COLD_CPU_MILLIS`] while there is no CPU
     /// sample. A pressured or held sample is kept only above it.
     fn median_cpu(&self, bounds: &Bounds) -> u32 {
+        self.base_cpu(bounds, 500)
+    }
+
+    /// [`Summary::median_cpu`] at the `permille`th percentile of the recent samples' means.
+    fn base_cpu(&self, bounds: &Bounds, permille: usize) -> u32 {
         if !self.has_cpu_sample() {
             // No measurement: the key is counted at what an unlearned action costs.
             return COLD_CPU_MILLIS.min(bounds.node_cpu_millis);
         }
-        Self::booking(self.median_of_means(), bounds)
+        Self::booking(self.percentile_of_means(permille), bounds)
     }
 
     /// `millis` rounded up to 250 m, between [`CPU_MIN_MILLIS`] and the node's CPUs.

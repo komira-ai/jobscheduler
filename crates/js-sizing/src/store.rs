@@ -444,11 +444,11 @@ impl Summaries {
     /// `round_up_256MiB(1.2 * median + 128 MiB)` of the last 32 samples (the larger middle one
     /// for an even count), at least [`crate::MIN_MEMORY`], over the fresh summaries of the
     /// key's levels (the larger of L1 and L2). `None` when no fresh summary holds a memory
-    /// sample. It is what a key that stands in for another books (a kind for a target with no
-    /// run of its own), where one heavy member must not size every other. A level's kill
-    /// floor counts only while that level is raise-only on `now`, that is while its kills are
-    /// frequent (two own-limit kill events within [`crate::KILL_WINDOW_RUNS`] runs, for
-    /// [`crate::RAISE_ONLY_DAYS`] days): one kill of one member raises that member's own key
+    /// sample. A key that stands in for another (a kind for a target with no run of its own)
+    /// books the larger of this and the 90th percentile ([`Summaries::stand_in_memory`]). A
+    /// level's kill floor counts only while that level is raise-only on `now`, that is while its
+    /// kills are frequent (two own-limit kill events within [`crate::KILL_WINDOW_RUNS`] runs,
+    /// for [`crate::RAISE_ONLY_DAYS`] days): one kill of one member raises that member's own key
     /// ([`Summaries::key_floor`]), not every key the level stands in for. It can reach
     /// `bounds.host_memory`.
     pub fn median_memory(&self, key: &Key, now: Day, bounds: &Bounds) -> Option<u64> {
@@ -462,6 +462,25 @@ impl Summaries {
             .max()
     }
 
+    /// What a job whose own class has no run of its own books from `key` on `now`, which stands
+    /// in for it: the larger of [`Summaries::median_memory`] and the same figure with the
+    /// nearest-rank [`crate::STAND_IN_PERMILLE`]th percentile of the last 32 samples (the
+    /// `ceil(0.9 x n)`-th smallest) in place of their median,
+    /// `round_up_256MiB(1.2 * p90 + 128 MiB)`, at least [`crate::MIN_MEMORY`], over the fresh
+    /// summaries of the key's levels (the larger of L1 and L2), a level's kill floor only while
+    /// that level is raise-only on `now`. `None` when no fresh summary holds a memory sample. It
+    /// can reach `bounds.host_memory`.
+    pub fn stand_in_memory(&self, key: &Key, now: Day, bounds: &Bounds) -> Option<u64> {
+        let now = now.min(Day(MAX_DAY));
+        let l1 = if key.has_cfg() { self.get(key) } else { None };
+        [l1, self.get(&key.l2())]
+            .into_iter()
+            .flatten()
+            .filter(|summary| fresh(summary, now))
+            .filter_map(|summary| summary.stand_in_memory(bounds, now))
+            .max()
+    }
+
     /// The flat figure of the mean memory charge of `key` on `now`
     /// (`docs/design/memory-host-charge.md`, section 3.4), in bytes: the plain mean of the last
     /// 32 memory samples of the first fresh level (L1, then L2) that holds a memory sample
@@ -470,6 +489,17 @@ impl Summaries {
     #[must_use]
     pub fn mean_memory(&self, key: &Key, now: Day) -> Option<u64> {
         self.first_fresh_memory(key, now, Summary::mean_memory)
+    }
+
+    /// The flat figure of the memory charge of a job whose own class has no run of its own, read
+    /// from `key` on `now`, which stands in for it, in bytes: the larger of
+    /// [`Summaries::mean_memory`] and the nearest-rank [`crate::STAND_IN_PERMILLE`]th percentile
+    /// of the same last 32 memory samples (the `ceil(0.9 x n)`-th smallest), with no margin, step,
+    /// least booking or floor; `None` when no fresh level holds a memory sample. It can reach
+    /// `bounds.host_memory`: the caller decides what that means.
+    #[must_use]
+    pub fn stand_in_memory_charge(&self, key: &Key, now: Day) -> Option<u64> {
+        self.first_fresh_memory(key, now, Summary::stand_in_charge)
     }
 
     /// The highest measured memory in the summary of `key` on `now`, in bytes: the larger of the
@@ -523,13 +553,32 @@ impl Summaries {
     /// then L2) that holds a CPU sample, whatever its number of memory samples; `None` when
     /// no fresh level holds one (the caller books its own unlearned CPU).
     pub fn cpu(&self, key: &Key, now: Day, bounds: &Bounds) -> Option<u32> {
+        self.first_fresh_cpu((key, now, bounds), Summary::cpu)
+    }
+
+    /// What a job whose own class has no CPU sample of its own books from `key` on `now`, which
+    /// stands in for it, in millicores: the larger of [`Summaries::cpu`] and the same figure with
+    /// the nearest-rank [`crate::STAND_IN_PERMILLE`]th percentile of the recent runs' means in
+    /// place of their median; `None` when no fresh level holds a CPU sample.
+    pub fn stand_in_cpu(&self, key: &Key, now: Day, bounds: &Bounds) -> Option<u32> {
+        self.first_fresh_cpu((key, now, bounds), Summary::stand_in_cpu)
+    }
+
+    /// `read` under `bounds` of the first fresh level of `key` on `now` (L1, then L2) that holds
+    /// a CPU sample; `None` when none does. One function pointer type, so every reading runs the
+    /// same code.
+    fn first_fresh_cpu(
+        &self,
+        (key, now, bounds): (&Key, Day, &Bounds),
+        read: fn(&Summary, &Bounds) -> u32,
+    ) -> Option<u32> {
         let now = now.min(Day(MAX_DAY));
         let l1 = if key.has_cfg() { self.get(key) } else { None };
         [l1, self.get(&key.l2())]
             .into_iter()
             .flatten()
             .find(|summary| fresh(summary, now) && summary.has_cpu_sample())
-            .map(|summary| summary.cpu(bounds))
+            .map(|summary| read(summary, bounds))
     }
 
     /// What a job of `key` is charged flat by a curve host on `now`, in millicores
@@ -537,13 +586,18 @@ impl Summaries {
     /// sample; `None` when no fresh level holds one (the caller charges its own unlearned CPU).
     #[must_use]
     pub fn curve_cpu_millis(&self, key: &Key, now: Day, bounds: &Bounds) -> Option<u32> {
-        let now = now.min(Day(MAX_DAY));
-        let l1 = if key.has_cfg() { self.get(key) } else { None };
-        [l1, self.get(&key.l2())]
-            .into_iter()
-            .flatten()
-            .find(|summary| fresh(summary, now) && summary.has_cpu_sample())
-            .map(|summary| summary.curve_cpu_millis(bounds))
+        self.first_fresh_cpu((key, now, bounds), Summary::curve_cpu_millis)
+    }
+
+    /// What a job whose own class has no CPU sample of its own is charged flat by a curve host from
+    /// `key` on `now`, which stands in for it, in millicores
+    /// ([`Summary::stand_in_curve_cpu_millis`]: the larger of the median and the nearest-rank
+    /// [`crate::STAND_IN_PERMILLE`]th percentile of the recent runs' means, as sampled), from the
+    /// first fresh level (L1, then L2) that holds a CPU sample; `None` when no fresh level holds
+    /// one.
+    #[must_use]
+    pub fn stand_in_curve_cpu_millis(&self, key: &Key, now: Day, bounds: &Bounds) -> Option<u32> {
+        self.first_fresh_cpu((key, now, bounds), Summary::stand_in_curve_cpu_millis)
     }
 
     /// The size to book for an action of `key` on `now`, or why there is none.

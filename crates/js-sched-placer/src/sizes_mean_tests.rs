@@ -1,6 +1,7 @@
 //! The flat figure of the mean memory charge ([`JobSizes::mean_memory_of`]): the mean of a
-//! class's last 32 peaks, else of its fallback class's, else of its client's, else the cold
-//! memory, with no margin; and the one bound it keeps, the most memory a host has.
+//! class's last 32 peaks, else the nearest-rank 90th percentile of its fallback class's, else of
+//! its client's, else the cold memory, with no margin; and the one bound it keeps, the most
+//! memory a host has.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -90,13 +91,15 @@ fn a_class_is_charged_the_mean_of_its_peaks_held_at_the_whole_host() {
     assert_eq!(figure(&sizes, &tables, own()), Some(2 * GIB));
 }
 
-/// Asserts a class with no sample of its own takes its fallback class's mean, else its client's:
-/// runs of the class `other` falling back to `kind` peaked at 2 and 6 GiB, and a run of `third`
-/// at 10 GiB, all of one client. A job of `target`, which falls back to `kind`, is charged the
-/// kind's mean, 4 GiB; a job of `lonely`, which names no fallback, its client's, 6 GiB. Once the
-/// largest host has 4 GiB, neither mean is below it, and `target` is charged the cold memory,
-/// 1 GiB. Catches a stand-in charged its median with the margin, a stand-in's figure at or above
-/// every host taken, and the client's history read before the fallback's.
+/// Asserts a class with no sample of its own takes the 90th percentile of its fallback class's
+/// peaks, else of its client's: runs of the class `other` falling back to `kind` peaked at 2 and
+/// 6 GiB, and a run of `third` at 10 GiB, all of one client. A job of `target`, which falls back
+/// to `kind`, is charged the kind's 90th percentile, the 2nd of 2 peaks, 6 GiB (its mean is
+/// 4 GiB); a job of `lonely`, which names no fallback, its client's, the 3rd of 3 peaks, 10 GiB
+/// (the mean is 6 GiB). Once the largest host has 4 GiB, the 6 GiB figure is not below it, and
+/// `target` is charged the cold memory, 1 GiB. Catches a stand-in charged its mean or median, a
+/// stand-in's figure at or above every host taken, and the client's history read before the
+/// fallback's.
 #[test]
 fn a_class_with_no_sample_takes_its_fallback_s_mean_then_its_client_s() {
     let (mut sizes, tables) = (sizes(), Tables::new());
@@ -107,9 +110,9 @@ fn a_class_with_no_sample_takes_its_fallback_s_mean_then_its_client_s() {
     let spec = of_class("third", needs(0, 0));
     teach(&mut sizes, &tables, ("third-0", spec), 10 * GIB);
     let target = || ("target-next", spec_falling_back("target", "kind"));
-    assert_eq!(figure(&sizes, &tables, target()), Some(4 * GIB));
+    assert_eq!(figure(&sizes, &tables, target()), Some(6 * GIB));
     let lonely = ("lonely-next", of_class("lonely", needs(0, 0)));
-    assert_eq!(figure(&sizes, &tables, lonely), Some(6 * GIB));
+    assert_eq!(figure(&sizes, &tables, lonely), Some(10 * GIB));
     sizes.set_bounds(Some(bounds(4 * GIB)));
     assert_eq!(figure(&sizes, &tables, target()), Some(GIB));
 }
