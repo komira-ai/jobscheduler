@@ -13,12 +13,11 @@
 # prints.
 # =============================================================================
 
-from std.testing import assert_equal, assert_true
+from std.testing import assert_equal
 
 from host_probe.service_workers import service_worker_count
 from js_state_testdb import TestServer
 from js_store.lane import DEFAULT_SESSIONS
-
 from js_server_wire.pg import state_database
 from js_server_wire.running import Running
 from js_server_wire.setup import PROGRAM, files, job_args, joined, scratch, staged, store_args

@@ -26,7 +26,7 @@
 from js_config.refusal import StartupError
 from js_config.secret import SecretFiles, is_utf8
 from js_state.postgres import PostgresConfig
-from js_state.postgres.config import ConfigError
+
 
 comptime ONE_LINE: StaticString = "must hold one line: postgres://..., postgresql://... or sqlite:<absolute path>"
 """What the file must hold, said by every refusal of its shape."""

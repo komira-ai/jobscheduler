@@ -76,14 +76,11 @@ def test_a_request_running_at_sigterm_is_answered_and_the_program_exits_0() rais
     var draining = running.stderr_line(_DRAINING)
     assert_true(_DRAINING in draining)
     lock.release()
-    lock.release()
     var read = reader.join()
-    for _ in range(20):
-        running.poll()
+    var exit = running.wait()
     assert_equal(read.failure, "", running.stderr)
     assert_equal(read.answer.value().status, 200, read.answer.value().body + "\n--- stderr:\n" + running.stderr)
     assert_true("held-job" in read.answer.value().body, read.answer.value().body)
-    var exit = running.wait()
     assert_equal(Int(exit.exit_code), 0, running.stderr)
     server.stop()
 

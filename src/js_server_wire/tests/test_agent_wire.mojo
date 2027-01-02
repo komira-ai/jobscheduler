@@ -62,9 +62,12 @@ def _start(name: String) raises -> _Started:
 
 
 def _failed(mut started: _Started, e: Error) -> Error:
-    """`e` with what the program wrote so far, polled a few more times."""
-    for _ in range(20):
-        started.running.poll()
+    """`e` with everything the program wrote, once it is stopped."""
+    started.running.terminate()
+    try:
+        _ = started.running.wait()
+    except:
+        pass
     return Error(String(e) + "\n--- stdout:\n" + started.running.stdout + "\n--- stderr:\n" + started.running.stderr)
 
 

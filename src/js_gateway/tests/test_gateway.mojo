@@ -13,7 +13,7 @@
 # =============================================================================
 
 from std.memory import ArcPointer
-from std.testing import assert_equal, assert_false, assert_true
+from std.testing import assert_equal, assert_true
 
 from async_rt.ops.waker_sink import NoopSink
 from async_rt.runtime.blocking_runtime import BlockingRuntime
@@ -22,7 +22,6 @@ from http_core.codec.types import HttpMethod, HttpRequest, HttpResponse
 from http_server.middleware import RequestContext
 from js_jobs import JobStore, RandomIds
 from js_state import Fake, Flaw
-
 from js_job_service.bearer import Bearer
 from js_job_service.caller import identify
 from js_job_service.service import JobService
