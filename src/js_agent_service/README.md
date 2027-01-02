@@ -7,10 +7,10 @@ agent listener of `listener.rs`.
 
 | Module | What it holds |
 |---|---|
-| `js_agent_service.routes` | `AgentRoutes`: hello, heartbeat and the dispatch poll over js_registry's `Registry`; `Request`, `BODY_LIMIT` |
+| `js_agent_service.routes` | `Routes`, the trait a listener serves (`serve(request, host)`); `AgentRoutes`: hello, heartbeat and the dispatch poll over js_registry's `Registry`; `Request` (method, path, query, body), `BODY_LIMIT` |
 | `js_agent_service.refused` | `Reply`, and the status and body of each refusal |
 | `js_agent_service.limit` | `HelloLimiter`, the hello rate limit of each host's credential, and `retry_after` |
-| `js_agent_service.listener` | `AgentListener`: the TLS listener, its connections and their limits |
+| `js_agent_service.listener` | `AgentListener[R: Routes, C]`: the TLS listener over any `Routes`, its connections and their limits |
 
 The routes, each answered only to a client that presented a host certificate (else 401
 `host-certificate-required`, before anything else):
@@ -57,7 +57,7 @@ var client_ca = mkdtemp() + "/host_ca.pem"
 Path(client_ca).write_text(HostCa.new().ca.cert_pem())
 var fx = fixture(4)
 var drain = Drain()
-var listener = AgentListener[TestPlacer, SequentialSessions, ManualClock].start(
+var listener = AgentListener[AgentRoutes[TestPlacer, SequentialSessions, ManualClock], ManualClock].start(
     AgentRoutes[TestPlacer, SequentialSessions, ManualClock](fx.registry, HelloLimit(60, 1000), fx.clock.copy()),
     drain,
     Limits.default(),
