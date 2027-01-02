@@ -26,6 +26,9 @@ comptime _JOB = '{"spec":{"jobId":"wire-job","image":"team/app@sha256:aaaaaaaaaa
 comptime _RELOADED = "tls reloaded: the renewed certificate is served from the next handshake"
 
 
+comptime _NO_GRPC = "WARN the job port over TLS serves the gateway (HTTP/1.1) only: gRPC is served on a job port without TLS"
+"""What the program says at the start about its job port over TLS."""
+
 struct _Started(Movable):
     var running: Running
     var agent_port: UInt16
@@ -51,8 +54,17 @@ def _start(name: String) raises -> _Started:
     var agent_port = port_of(String(listening[byte = "listening on ".byte_length() :]))
     var said = running.stderr_line("listening for the job service")
     assert_equal(value_after(said, "tls="), "true", said)
+    var warned = running.stderr_line("the job port over TLS serves")
+    assert_true(_NO_GRPC in warned, warned)
     var job_port = port_of(value_after(said, "addr="))
     return _Started(running^, agent_port, job_port, certs^)
+
+
+def _failed(mut started: _Started, e: Error) -> Error:
+    """`e` with what the program wrote so far, polled a few more times."""
+    for _ in range(20):
+        started.running.poll()
+    return Error(String(e) + "\n--- stdout:\n" + started.running.stdout + "\n--- stderr:\n" + started.running.stderr)
 
 
 def _stop(mut started: _Started) raises:
@@ -67,6 +79,14 @@ def test_a_host_is_welcomed_heard_and_given_the_job_placed_on_it() raises:
     is then placed on it
     by the program's pass, and a heartbeat's reply carries the job's start."""
     var started = _start("agent_wire_job")
+    try:
+        _placed(started)
+    except e:
+        raise _failed(started, e)
+
+
+def _placed(mut started: _Started) raises:
+    """The checks of `test_a_host_is_welcomed_heard_and_given_the_job_placed_on_it` on the started program."""
     var host = AgentCaller(started.agent_port, started.certs.of("farm_1"))
     var welcomed = host.post("/v1/agent/hello", hello_json("farm-1"))
     assert_equal(welcomed.status, 200, welcomed.body)
@@ -95,6 +115,14 @@ def test_a_host_without_a_certificate_or_with_anothers_is_refused() raises:
     A certificate of the wrong shape, though it chains to the CA, gets no
     answer."""
     var started = _start("agent_wire_refused")
+    try:
+        _refused(started)
+    except e:
+        raise _failed(started, e)
+
+
+def _refused(mut started: _Started) raises:
+    """The checks of `test_a_host_without_a_certificate_or_with_anothers_is_refused` on the started program."""
     var bare = AgentCaller(started.agent_port, None)
     var none = bare.post("/v1/agent/hello", hello_json("farm-1"))
     assert_equal(none.status, 401)
@@ -118,6 +146,14 @@ def test_sighup_serves_the_certificate_read_again() raises:
     """SIGHUP to a program on TLS: it reads its certificate and key again and
     says so in the Rust server's words; a host is still welcomed after it."""
     var started = _start("agent_wire_reload")
+    try:
+        _reloaded(started)
+    except e:
+        raise _failed(started, e)
+
+
+def _reloaded(mut started: _Started) raises:
+    """The checks of `test_sighup_serves_the_certificate_read_again` on the started program."""
     started.running.hang_up()
     var said = started.running.stderr_line("tls reload")
     assert_true(_RELOADED in said, said)

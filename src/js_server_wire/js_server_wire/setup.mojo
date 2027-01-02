@@ -80,7 +80,7 @@ def job_args(dir: String, tick: String) -> List[String]:
         ("--token-file", dir + "token"),
         ("--agent-pool-config", dir + "agent-pool.toml"),
         ("--tick", tick),
-        ("--drain-hold", "0ms"),
+        ("--drain-hold", "1ms"),
     ]:
         args.append(String(pair[0]))
         args.append(String(pair[1]))

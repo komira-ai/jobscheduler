@@ -17,7 +17,8 @@ from http_core.codec.types import HttpMethod
 from js_state_testdb import TestServer
 
 from js_server_wire.calls import Answer, gateway
-from js_server_wire.pg import HeldLock, waiting
+from js_server_wire.hosts import known_host_in
+from js_server_wire.pg import HeldLock, state_database, waiting
 from js_server_wire.running import LINE_POLLS, Running, port_of, value_after
 from js_server_wire.setup import PROGRAM, files, job_args, joined, scratch, staged, store_args
 
@@ -46,14 +47,16 @@ struct _Read(ThreadBody):
 
 
 def test_a_request_running_at_sigterm_is_answered_and_the_program_exits_0() raises:
-    """A read of a job, held on the store's lock when SIGTERM comes, is
+    """With one host known (admission takes the job), a read of a job, held
+    on the store's lock when SIGTERM comes, is
     answered 200 with the job once the lock goes, after the program said it
     drains; the program then exits 0."""
     var server = TestServer.start()
-    server.create_database("drain")
+    var url = state_database(server, "drain")
+    known_host_in(url, String("farm-1"))
     var dir = scratch("drain")
     files(dir)
-    var args = joined(job_args(dir, "1h"), store_args(dir, server.config_url("drain")))
+    var args = joined(job_args(dir, "1h"), store_args(dir, url))
     var running = Running.start(staged(String(PROGRAM)), args)
     var said = running.stderr_line("listening for the job service")
     assert_equal(value_after(said, "tls="), "false", said)
@@ -75,8 +78,10 @@ def test_a_request_running_at_sigterm_is_answered_and_the_program_exits_0() rais
     lock.release()
     lock.release()
     var read = reader.join()
-    assert_equal(read.failure, "")
-    assert_equal(read.answer.value().status, 200, read.answer.value().body)
+    for _ in range(20):
+        running.poll()
+    assert_equal(read.failure, "", running.stderr)
+    assert_equal(read.answer.value().status, 200, read.answer.value().body + "\n--- stderr:\n" + running.stderr)
     assert_true("held-job" in read.answer.value().body, read.answer.value().body)
     var exit = running.wait()
     assert_equal(Int(exit.exit_code), 0, running.stderr)

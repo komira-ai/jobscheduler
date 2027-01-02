@@ -43,20 +43,18 @@ from js_jobs import (
     JobRecord,
     JobState,
     JobStore,
-    NodeHello,
     Output,
     RandomIds,
     Retention,
     StartFailure,
 )
-from js_jobs._ordered import OrderedMap
 from js_server_passes import Freed, PassMetrics, end_or_retry, free_allocation, lose_absent
-from js_server_passes.testing_rows import shape_with
 from js_state.postgres import PostgresConfig, PostgresStore
 from js_state_testdb import TestServer
-from js_types import CallbackAnswer, HostId, Shape
-from js_wire import Phase
+from js_types import CallbackAnswer, HostId
 
+from js_server_wire.hosts import known_host
+from js_server_wire.pg import state_database
 from js_server_wire.calls import grpc_call
 from js_server_wire.running import Running, port_of, value_after
 from js_server_wire.setup import CLIENT, CLOCKED, files, job_args, joined, scratch, staged, store_args
@@ -69,28 +67,6 @@ comptime _HOUR_NS: UInt64 = 3_600 * 1_000_000_000
 
 comptime _CALLBACK_SCENARIO = 14
 """`CallbackOnceAfterRetries`, which is not run over the wire (see the header)."""
-
-
-def _known_host(jobs: _Jobs) raises:
-    """Writes the row of `HOST`: the pool's shape on `x86_64`, serving."""
-    var pairs = List[Tuple[String, String]]()
-    pairs.append(("arch", "x86_64"))
-    _ = jobs.hello_node(
-        HostId.new(HOST),
-        NodeHello(
-            session=None,
-            pool=String("burst"),
-            claim=Optional[Shape](shape_with(pairs)),
-            shape=Optional[Shape](shape_with(pairs)),
-            labels=OrderedMap[String, String](),
-            phase=Phase.Serving,
-            agent_process=None,
-            agent_version=None,
-            swap_bytes=None,
-            agent_start_secs=None,
-            silence_limit_ms=None,
-        ),
-    )
 
 
 struct WireHarness(JobHarness):
@@ -116,12 +92,11 @@ struct WireHarness(JobHarness):
         """The program of scenario `index`, over a new database on `server`,
         listening, with the one host known and lost."""
         var database = "suite_" + String(index)
-        server.create_database(database)
+        var url = state_database(server, database)
         var dir = scratch(database)
         files(dir)
         var clock_file = dir + "clock"
         advance_file(clock_file, 0)
-        var url = server.config_url(database)
         var args = List[String]()
         args.append(String(CLOCK_FLAG) + "=" + clock_file)
         args = joined(args^, job_args(dir, "24h"))
@@ -139,7 +114,7 @@ struct WireHarness(JobHarness):
         var store = ArcPointer[_Store](opened^)
         var tables = _Jobs.new(store, RandomIds())
         var jobs = ArcPointer[_Jobs](tables^.with_retention(Retention.new(Retention.MIN_NS)))
-        _known_host(jobs[])
+        known_host(jobs[], String(HOST))
         advance_file(clock_file, 6 * _HOUR_NS)
         return WireHarness(running^, port, jobs^, clock_file)
 

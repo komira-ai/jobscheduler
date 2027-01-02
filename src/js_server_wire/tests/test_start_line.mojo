@@ -19,6 +19,7 @@ from host_probe.service_workers import service_worker_count
 from js_state_testdb import TestServer
 from js_store.lane import DEFAULT_SESSIONS
 
+from js_server_wire.pg import state_database
 from js_server_wire.running import Running
 from js_server_wire.setup import PROGRAM, files, job_args, joined, scratch, staged, store_args
 
@@ -63,10 +64,10 @@ def test_the_start_line_on_postgres_names_each_lane() raises:
     workers, the store's 8 sessions, one Listen and one Pass thread, in the
     words of J26's start line."""
     var server = TestServer.start()
-    server.create_database("start_line")
+    var url = state_database(server, "start_line")
     var dir = scratch("start_line_postgres")
     files(dir)
-    var args = joined(job_args(dir, "1h"), store_args(dir, server.config_url("start_line")))
+    var args = joined(job_args(dir, "1h"), store_args(dir, url))
     assert_equal(_start_line_of(args), _expected(_version()))
     server.stop()
 

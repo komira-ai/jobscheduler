@@ -23,7 +23,7 @@ from js_store.lane import DEFAULT_SESSIONS
 
 from js_server_wire.agent import Certs, HostSession, hello_json
 from js_server_wire.calls import AgentCaller, Answer
-from js_server_wire.pg import HeldLock, sessions, waiting
+from js_server_wire.pg import HeldLock, sessions, state_database, waiting
 from js_server_wire.running import LINE_POLLS, Running
 from js_server_wire.setup import PROGRAM, files, job_args, joined, scratch, staged, store_args, tls_args
 
@@ -61,11 +61,11 @@ def test_calls_past_the_sessions_wait_for_one_and_the_lane_does_not_grow() raise
     lock, the program never has more than 8 open, and every heartbeat is
     answered 200 once the lock goes."""
     var server = TestServer.start()
-    server.create_database("sessions")
+    var url = state_database(server, "sessions")
     var dir = scratch("sessions")
     files(dir)
     var certs = Certs(dir)
-    var args = joined(job_args(dir, "1h"), store_args(dir, server.config_url("sessions")))
+    var args = joined(job_args(dir, "1h"), store_args(dir, url))
     args = joined(args^, tls_args(dir, certs.ca()))
     var running = Running.start(staged(String(PROGRAM)), args)
     var listening = running.stdout_line("listening on ")

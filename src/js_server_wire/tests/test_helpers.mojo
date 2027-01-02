@@ -13,6 +13,10 @@ from js_server_wire.calls import grpc_call, refusal_of, status_of
 from js_server_wire.running import Running, port_of, value_after
 from js_server_wire.setup import PROGRAM, staged
 from grpc import GrpcError
+from grpc.metadata import base64_encode_standard
+from js_job_service.grpc import status_response
+from js_job_service.tables import id_conflict
+from js_proto.job import RefusalCode
 
 
 def test_a_value_is_read_after_its_key_with_its_quotes_taken_off() raises:
@@ -52,6 +56,24 @@ def test_a_status_without_a_detail_carries_no_refusal() raises:
     assert_equal(Int(status.code), 5)
     assert_equal(status.message, "unknown-job")
     assert_false(Bool(status.refusal))
+
+
+def test_the_refusal_the_program_packs_in_its_details_is_read_back() raises:
+    """The details of the program's own refused answer (`status_response` of
+    a job id conflict), base64 as the trailer carries them, read back as the
+    refusal `JOB_ID_CONFLICT` with its code and message."""
+    var answer = status_response(id_conflict())
+    assert_true(Bool(answer.grpc_status_details))
+    var text = base64_encode_standard(Span(answer.grpc_status_details.value()))
+    var error = GrpcError.simple(answer.grpc_status, String("the job id names a different job"))
+    error.details = Optional[List[UInt8]](List[UInt8](text.as_bytes()))
+    var status = status_of(error)
+    assert_equal(Int(status.code), 6)
+    assert_true(Bool(status.refusal))
+    assert_equal(
+        status.refusal.value().code.value,
+        RefusalCode.REFUSAL_CODE_JOB_ID_CONFLICT,
+    )
 
 
 def test_a_call_to_a_port_nobody_listens_on_is_unknown() raises:

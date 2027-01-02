@@ -118,11 +118,18 @@ def _exchange(port: UInt16, path: String, body: List[UInt8]) raises -> _Raw:
     var status = UInt16(Int(response.status))
     var token = CancellationToken.new()
     var bytes = collect_body[_Rt](response.body, reactor, token)
+    # komira's trailer parser reads the code and the message only; the
+    # details (`grpc-status-details-bin`) are read here from the same block.
     var error: GrpcError
+    var details: Optional[String]
     if response.trailers.contains(String("grpc-status")):
         error = parse_grpc_status_trailers(response.trailers)
+        details = response.trailers.get("grpc-status-details-bin")
     else:
         error = parse_grpc_status_trailers(response.headers)
+        details = response.headers.get("grpc-status-details-bin")
+    if details:
+        error.details = Optional[List[UInt8]](List[UInt8](details.value().as_bytes()))
     return _Raw(error^, bytes^, status)
 
 
@@ -231,5 +238,8 @@ struct AgentCaller(Movable):
             headers.append(String("Authorization"), "Bearer " + String(TOKEN))
         var request = build_request_with_body(method, Url.parse(self.base + path), headers^, BytesBody.from_str(body))
         ref reactor = self.rt.reactor()
-        var response = self.http.send_buffered[_Rt](request^, reactor)
-        return Answer(Int(response.status), String(unsafe_from_utf8=Span(response.body.bytes_ref())))
+        try:
+            var response = self.http.send_buffered[_Rt](request^, reactor)
+            return Answer(Int(response.status), String(unsafe_from_utf8=Span(response.body.bytes_ref())))
+        except e:
+            raise Error(self.base + path + ": " + String(e))
