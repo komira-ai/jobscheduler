@@ -20,6 +20,7 @@ whose configuration asks for it stays on the Rust release.
 | `--listen` (job service on) | `POST /v1/agent/hello`, `POST /v1/agent/heartbeat` | the agent routes over the job tables; over TLS, with the host's client certificate; over plain HTTP, 401 `host-certificate-required` |
 | `--listen` (job service on) | `POST /v1/agent/dispatch` | 409 `dispatch-not-served` (the long poll is not ported) |
 | `--job-listen` | the gateway's routes and gRPC over HTTP/2 with prior knowledge | the job service, behind the bearer check |
+| `--job-listen` (with `--tls-cert`) | the gateway's routes over TLS (HTTP/1.1) | the job service, behind the bearer check; no gRPC |
 | `--metrics-listen` | `GET /metrics` | the text format; with the job service, the job and host families too |
 | the verb `update-hook` | | the host's updater steps (`js_server_update_hook`) |
 
@@ -42,7 +43,12 @@ yet; the Rust release of js-lease-server serves it` with status 2, and stdout st
   the other servers' notices (the Listen lane is idle); the poke of the placement poller after a submit (a job is
   placed by the next heartbeat's pass or the next tick); `/readyz/sizes` teaching.
 - The lines the job tables, the store and the passes log (`LogSink`) are not filtered by `--log-level`.
-- One thread steps the plain HTTP listeners and the job port (komira's `HttpServer` is a poll loop).
+- The job port is served on a thread of its own, one request at a time, and the plain HTTP listeners on the thread
+  that watches the signals, one request at a time (komira's `HttpServer` is a poll loop); Rust serves each
+  connection on a task of its own.
+- Over TLS the job port serves the gateway on HTTP/1.1 and not gRPC: komira's server serves TLS only to its router,
+  so the TLS job port is the agent listener's TLS stack, whose ALPN offers HTTP/1.1 (`job_routes`); the start logs
+  `WARN the job port over TLS serves the gateway (HTTP/1.1) only`. Rust offers HTTP/2 (gRPC) and HTTP/1.1 there.
 - The scrape's peer is the listener's own address: komira's server does not give a handler the peer of a connection,
   and `--metrics-listen` is refused unless its address is private.
 - komira never clears the SIGHUP flag, so a TLS reload is asked for once per process; without TLS it logs that there
@@ -55,6 +61,8 @@ yet; the Rust release of js-lease-server serves it` with status 2, and stdout st
 | `agent_routes` | `ProgramRoutes` (the agent routes over the job tables and `/healthz`), `PlainRoutes`, `Ticking` |
 | `agents` | `Parts`, `tick`, the poller's `Agents`, `TickCall` (the store lane) and `PollWork` (the Pass lane) |
 | `gate` | the phases of the readiness route |
+| `job_routes` | `GatewayRoutes`: the gateway behind the bearer check, as routes of the TLS listener (the job port over TLS) |
+| `job_thread` | `JobThread`: the job port on the thread `job-port`, drained there when it is stopped |
 | `jobs` | `serve_with_jobs`: the readiness listener, the store and the job tables |
 | `log` | the leveled lines on standard error |
 | `plain_port` | `PlainPort`, a plain HTTP/1.1 listener stepped by its caller |

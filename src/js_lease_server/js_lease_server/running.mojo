@@ -7,14 +7,17 @@
 # (crates/js-lease-server/src/ticker.rs) and of the TLS reload on SIGHUP
 # (crates/js-lease-server/src/main.rs, `reload_on_hangup`).
 #
-# One thread (the caller's) polls the HTTP listeners in turn: `--listen` when
-# it is plain HTTP, the job port, `--metrics-listen` and `--ready-listen`. The
-# agent listener over TLS has its accept thread and connection lane (J27), the
-# tick runs on a session thread of the store lane, the poller on the Pass
-# lane's thread, and the callbacks on their delivery threads.
+# One thread (the caller's) watches the signals and polls the other HTTP
+# listeners in turn: `--listen` when it is plain HTTP, `--metrics-listen` and
+# `--ready-listen`. The job port is served on a thread of its own
+# (`job_thread.mojo`); the agent listener over TLS has its accept thread and
+# connection lane (J27), the tick runs on a session thread of the store lane,
+# the poller on the Pass lane's thread, and the callbacks on their delivery
+# threads.
 #
-# Differences from the Rust code: the job port is polled by one thread, where
-# Rust's port serves each connection on a task of its own; a tick that is
+# Differences from the Rust code: the job port's thread serves one request at
+# a time, and the plain `--listen` one request at a time on the caller's
+# thread, where Rust serves each connection on a task of its own; a tick that is
 # still running when the next is due is not doubled up (the next waits for
 # it), as Rust's interval ticker skips a missed tick.
 # =============================================================================
@@ -48,8 +51,9 @@ from js_registry import OsSessions, Registry
 from js_registry.capacity import StaticCapacity
 from js_server.callbacks import Deliverers, KernelDial, SenderSend, SystemLookup, start_callbacks
 from js_server.poller import Poller
-from http_core.tls.s2n_shim import TlsConfig
-from js_server.port import JobPort, job_tls as job_tls_of
+from js_server.port import JobPort
+from .job_routes import GatewayRoutes
+from .job_thread import JobThread
 from js_server.server import Server
 from js_server_metrics import Build, Process, Recorder
 from js_server_passes.admission import JobAdmission, PoolAdmit
@@ -119,6 +123,12 @@ comptime Service[S: Store, C: Clock & Copyable] = JobService[S, RandomIds, Admit
 
 comptime Port[S: Store, C: Clock & Copyable] = JobPort[Gateway[S, RandomIds, Admit[S, C], C], JobGrpc[S, RandomIds, Admit[S, C], C, C], C]
 """The job port over the store `S`."""
+comptime JobRoutes[S: Store, C: Clock & Copyable] = GatewayRoutes[S, RandomIds, Admit[S, C], C]
+"""The gateway behind the bearer check, as routes of the TLS listener."""
+comptime JobTls[S: Store, C: Clock & Copyable] = AgentListener[JobRoutes[S, C], C]
+"""The job port over TLS."""
+comptime PortThread[S: Store, C: Clock & Copyable] = JobThread[Gateway[S, RandomIds, Admit[S, C], C], JobGrpc[S, RandomIds, Admit[S, C], C, C], C]
+"""The job port over the store `S`, on its thread."""
 
 comptime Send = SenderSend[SystemLookup, KernelDial]
 """The callbacks' sender."""
@@ -130,6 +140,13 @@ def read_pem(flag: String, path: String) raises StartupError -> String:
         return Path(path).read_text()
     except e:
         raise StartupError.new(flag, path + ": " + String(e))
+
+
+def _flag(value: Bool) -> String:
+    """`true` or `false`, as the Rust server's log fields write a flag."""
+    if value:
+        return String("true")
+    return String("false")
 
 
 def _pid() -> String:
@@ -196,8 +213,10 @@ struct Running[S: Store, C: Clock & Copyable](Movable):
     """`--listen` over plain HTTP, when the server has no certificate."""
     var tls: Optional[AgentListener[ProgramRoutes[Self.S, Self.C], Self.C]]
     """`--listen` over TLS, when the server has a certificate."""
-    var job: Port[Self.S, Self.C]
-    """The job port."""
+    var job: Optional[PortThread[Self.S, Self.C]]
+    """The job port without TLS, served on its thread."""
+    var job_tls: Optional[JobTls[Self.S, Self.C]]
+    """The job port over TLS (`job_routes.mojo`)."""
     var metrics: Optional[PlainPort[JobMetricsRoutes[Self.S, Self.C], Self.C]]
     """`--metrics-listen`, when given."""
     var ready: Optional[PlainPort[ReadyRoutes, Self.C]]
@@ -206,10 +225,10 @@ struct Running[S: Store, C: Clock & Copyable](Movable):
     """The callbacks' delivery threads."""
 
     def step(mut self) raises:
-        """One turn: one poll of each HTTP listener."""
+        """One turn: one poll of each HTTP listener but the job port, which
+        its thread serves."""
         if self.plain:
             _ = self.plain.value().step(STEP_US)
-        _ = self.job.step(STEP_US)
         if self.metrics:
             _ = self.metrics.value().step(STEP_US)
         if self.ready:
@@ -273,7 +292,10 @@ struct Running[S: Store, C: Clock & Copyable](Movable):
         while clock.now_ns() - begun < hold:
             self.step()
             self.tick_if_due(clock)
-        _ = self.job.drain(clock, STEP_US)
+        if self.job:
+            self.job.value().stop()
+        if self.job_tls:
+            self.job_tls.value().stop()
         if self.plain:
             _ = self.plain.value().drain(clock, STEP_US)
         if self.tls:
@@ -404,36 +426,49 @@ def start_running[
     var service = _service[S, C](config, opened.jobs, registry, clock, sink)
     var job_addr = config.job_listen.value().copy()
     var job_flag = setup.jobs.value().flag.copy()
-    var job_tls = Optional[TlsConfig]()
+    # The job port: over TLS the listener of `job_routes.mojo`, else the
+    # komira server with the gateway and gRPC (the reason is that module's
+    # header).
+    var job = Optional[Port[S, C]]()
+    var job_tls = Optional[JobTls[S, C]]()
+    var job_port = UInt16(0)
     if config.tls:
         var files = config.tls.value().copy()
+        var cert = read_pem(String("--tls-cert"), files.cert)
+        var key = read_pem(String("--tls-key"), files.key)
         try:
-            job_tls = Optional[TlsConfig](
-                job_tls_of(read_pem(String("--tls-cert"), files.cert), read_pem(String("--tls-key"), files.key))
+            var listener = JobTls[S, C].start(
+                JobRoutes[S, C](service, config.clients),
+                lanes.requests,
+                config.limits,
+                clock.copy(),
+                ip_be_of(job_addr),
+                job_addr.port(),
+                cert,
+                key,
+                None,
             )
+            job_port = listener.port()
+            job_tls = Optional[JobTls[S, C]](listener^)
         except e:
-            raise StartupError.new(String("--tls-cert"), String(e))
+            raise StartupError.new(job_flag, String(e))
+    else:
+        try:
+            var bound = bind_config(job_addr, config.limits)
+            var port = Port[S, C](
+                config.limits,
+                bound,
+                config.clients.copy(),
+                Gateway[S, RandomIds, Admit[S, C], C](service),
+                JobGrpc[S, RandomIds, Admit[S, C], C, C](service, config.clients.copy(), clock.copy()),
+                clock.copy(),
+                lanes.requests,
+            )
+            job_port = port.local_port()
+            job = Optional[Port[S, C]](port^)
+        except e:
+            raise StartupError.new(job_flag, String(e))
     var served_tls = Bool(job_tls)
-    var job: Port[S, C]
-    try:
-        var bound = bind_config(job_addr, config.limits)
-        job = Port[S, C](
-            config.limits,
-            bound,
-            config.clients.copy(),
-            Gateway[S, RandomIds, Admit[S, C], C](service),
-            JobGrpc[S, RandomIds, Admit[S, C], C, C](service, config.clients.copy(), clock.copy()),
-            clock.copy(),
-            lanes.requests,
-            job_tls^,
-        )
-    except e:
-        raise StartupError.new(job_flag, String(e))
-    var job_port = UInt16(0)
-    try:
-        job_port = job.local_port()
-    except:
-        pass
     var job_text = address_text(job_addr, job_port)
     var metrics = Optional[PlainPort[JobMetricsRoutes[S, C], C]]()
     if config.metrics_listen:
@@ -472,9 +507,16 @@ def start_running[
         err,
         floor,
         LogLevel.Info,
-        "listening addr=" + listen_text + " hosts=" + String(hosts) + " tls=" + String(Bool(tls)),
+        "listening addr=" + listen_text + " hosts=" + String(hosts) + " tls=" + _flag(Bool(tls)),
     )
-    log(err, floor, LogLevel.Info, "listening for the job service addr=" + job_text + " tls=" + String(served_tls))
+    log(err, floor, LogLevel.Info, "listening for the job service addr=" + job_text + " tls=" + _flag(served_tls))
+    if served_tls:
+        log(
+            err,
+            floor,
+            LogLevel.Warn,
+            "the job port over TLS serves the gateway (HTTP/1.1) only: gRPC is served on a job port without TLS",
+        )
     # 6. The poller on the Pass lane, then ready.
     var polling = Optional[LaneCall[PollWork[S, C]]]()
     var sent = lanes.placement.submit(
@@ -486,6 +528,12 @@ def start_running[
         polling = Optional[LaneCall[PollWork[S, C]]](sent.take_call())
     except e:
         raise StartupError.new(config.listen_flag, String(e))
+    var serving = Optional[PortThread[S, C]]()
+    if job:
+        try:
+            serving = Optional[PortThread[S, C]](PortThread[S, C](job.take(), clock, STEP_US))
+        except e:
+            raise StartupError.new(job_flag, String(e))
     gate.set(Phase.Ready)
     out.put("listening on " + listen_text + "\n")
     return Running[S, C](
@@ -500,7 +548,8 @@ def start_running[
         tick_ns=config.tick_ms * _NS_PER_MS,
         plain=plain^,
         tls=tls^,
-        job=job^,
+        job=serving^,
+        job_tls=job_tls^,
         metrics=metrics^,
         ready=ready^,
         delivering=delivering^,

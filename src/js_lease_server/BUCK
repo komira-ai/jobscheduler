@@ -107,6 +107,7 @@ mojo_library(
     test_srcs = [
         "tests/test_agent_routes.mojo",
         "tests/test_gate.mojo",
+        "tests/test_job_routes.mojo",
         "tests/test_program.mojo",
         "tests/test_refuse.mojo",
         "tests/test_routes.mojo",
