@@ -51,6 +51,8 @@ yet; the Rust release of js-lease-server serves it` with status 2, and stdout st
   `WARN the job port over TLS serves the gateway (HTTP/1.1) only`. Rust offers HTTP/2 (gRPC) and HTTP/1.1 there.
 - The scrape's peer is the listener's own address: komira's server does not give a handler the peer of a connection,
   and `--metrics-listen` is refused unless its address is private.
+- The scrape of a program with `--job-listen` writes its own work as zero: no blocking tasks, no queue-status
+  writes, no Postgres tally and no head holds (`Work::now`, crates/js-lease-server/src/metrics/work.rs:33-40).
 - komira never clears the SIGHUP flag, so a TLS reload is asked for once per process; without TLS it logs that there
   is nothing to reload.
 

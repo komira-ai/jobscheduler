@@ -1,9 +1,15 @@
 # =============================================================================
-# routes.mojo: the routes of the three plain listeners of the program.
+# routes.mojo: the routes of the plain listeners of the program.
 #
-#   * `ListenRoutes` (`--listen`): `GET /healthz`, which answers `ok`.
+#   * `ListenRoutes` (`--listen` of a program without `--job-listen`):
+#     `GET /healthz`, which answers `ok`.
 #   * `ReadyRoutes` (`--ready-listen`): `GET /readyz` and `GET /readyz/sizes`.
-#   * `MetricsRoutes` (`--metrics-listen`): `GET /metrics`.
+#   * `MetricsRoutes` (`--metrics-listen` of a program without `--job-listen`):
+#     `GET /metrics`, a scrape that reads no job tables and no hosts (that
+#     program has none).
+#   * `JobMetricsRoutes` (`--metrics-listen` of a program with `--job-listen`):
+#     `GET /metrics`, a scrape that reads the job tables, the registry's hosts
+#     and the placer's views at each request.
 #
 # The port of the routes of crates/js-lease-server/src/api.rs (`healthz`),
 # ready.rs and metrics/scrape.rs. Any other path is 404 and any other method on
@@ -11,14 +17,19 @@
 # answer.
 #
 # Differences from the Rust code:
-# - `/healthz` is `ok` while the server runs: this program has no tick loop or
-#   store whose failure it could name (`tick loop stopped`, `store unreachable`);
-# - the agent routes, the job routes and the operator routes are not served
-#   (the program refuses the flags that ask for them, see refuse.mojo);
+# - without `--job-listen`, `/healthz` is `ok` while the server runs: that
+#   program has no tick loop or store whose failure it could name (`tick loop
+#   stopped`, `store unreachable`), and the agent routes, the job routes and
+#   the operator routes are not served (the program refuses the flags that ask
+#   for them, see refuse.mojo); with `--job-listen` the agent listener serves
+#   `/healthz` (agent_routes.mojo);
 # - the scrape's peer is the listener's own address: komira's server does not
 #   hand a handler the peer of a connection, and `--metrics-listen` is refused
 #   unless its address is private, so a peer that reaches it is on that
-#   network. The scrape reads no job tables and no hosts (the program has none).
+#   network;
+# - `JobMetricsRoutes` writes the server's own work as zero (no blocking
+#   tasks, no queue-status writes, no store tally, no head holds), where Rust's
+#   `Work::now` counts them.
 # =============================================================================
 
 from async_rt.reactor.reactor import Reactor
