@@ -9,7 +9,8 @@
 # CA (`js_server.testing.HostCa`), which the program admits by its
 # `--agent-client-ca`; the program serves komira's `localhost` certificate.
 # With a certificate, the job port is TLS too (as in the Rust server): its
-# line says `tls=true`, and the job is submitted to the gateway there over
+# line says `tls=true`, the start says gRPC is not served there (HTTP/1.1
+# only, unlike Rust), and the job is submitted to the gateway over
 # `https://127.0.0.1:<port>`, trusting the root that signed the certificate.
 # =============================================================================
 
