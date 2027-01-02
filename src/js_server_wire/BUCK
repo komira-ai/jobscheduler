@@ -23,7 +23,7 @@ mojo_library(
 )
 
 # The test build of the program: `main_program`'s forwarding, with its clock read from the file its first argument
-# names (clocked/main.mojo). It is staged into the job-service suite's test alone and ships nowhere; the root's `mojo`
+# names (clocked/main.mojo). It is staged into the job-service suite's test and the tick's, and ships nowhere; the root's `mojo`
 # group builds it with the rest.
 mojo_binary(
     name = "js-lease-server-clocked",
@@ -162,6 +162,10 @@ mojo_library(
             "src/http_core/tests/fixtures/tls/leaf_key.pem": "komira//src/http_core:tests/fixtures/tls/leaf_key.pem",
             "src/http_core/tests/fixtures/tls/root_ca.pem": "komira//src/http_core:tests/fixtures/tls/root_ca.pem",
         },
+        "tests/test_tick.mojo": {
+            "js-lease-server-clocked": ":js-lease-server-clocked[runnable]",
+            "postgres": "//src/js_state_testdb:postgres",
+        },
     },
     test_srcs = [
         "tests/test_agent_wire.mojo",
@@ -170,6 +174,7 @@ mojo_library(
         "tests/test_job_suite.mojo",
         "tests/test_start_line.mojo",
         "tests/test_store_sessions.mojo",
+        "tests/test_tick.mojo",
     ],
     visibility = ["PUBLIC"],
 )
