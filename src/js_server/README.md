@@ -15,7 +15,7 @@ CPUs, and a blocking pool that may grow to 512 threads. This one starts fixed la
 
 | Module | What it holds |
 |---|---|
-| `js_server.server` | `Server`: the start, which makes the lanes (`Server.without_store` makes a server with no store lane, `Server.over_shared` one over a store the job tables share); `sizes` and `start_line`, read from the lanes; `drain`; `StoreSlot` |
+| `js_server.server` | `Server`: the start, which makes the lanes (`Server.over_shared` makes one over a store the job tables share); `sizes` and `start_line`, read from the lanes; `drain` |
 | `js_server.lanes` | `LaneSizes`, `start_line`, the lane names and `SERVICE_TASKS` |
 | `js_server.drain` | `Drain` and `Running`: the running requests, which a drain waits for and cuts |
 | `js_server.callbacks` | the delivery of completion callbacks: `pass_with`, `Delivery`, `Deliverers`, `store_addresses`, `start_callbacks`, `CallbackSend` and its production form `SenderSend` |
@@ -34,9 +34,7 @@ CPUs, and a blocking pool that may grow to 512 threads. This one starts fixed la
 | `js_server.metrics_testing` | `known_telemetry`, `seen_host`, `section`: the figures the tests of the scrape share |
 
 The start line names the size of each lane, as the lanes report it: `js-lease-server: starting <version>: workers
-<n>, store <n>, listen <n>, pass <n>`. A server with no store (`Server.without_store`: the Rust server started with neither
-`--store` nor `--job-listen`) has no store lane: its `store` slot (`StoreSlot`) is empty, reports 0 sessions and refuses a
-call by name, and its line says `store 0`.
+<n>, store <n>, listen <n>, pass <n>`.
 
 The drain ports the wait and the cut of the Rust listener's (`accept_all` in `crates/js-lease-server/src/listener.rs`): from the moment it
 begins it refuses new requests; it waits for the running ones until they finish or the drain timeout
