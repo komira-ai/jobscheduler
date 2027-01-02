@@ -190,7 +190,7 @@ def _agent_of(certs: _Certs, listener: _Listener, name: String, says: String) ra
     return _Agent(hello(says), transport^, FixedJitter(0), ManualClock(start_ns=UInt64(1) << 50))
 
 
-def _finish(mut listener: _Listener, drain: Drain) raises:
+def _finish[R: Routes](mut listener: AgentListener[R, ManualClock], drain: Drain) raises:
     """Stops the listener and cuts what still runs, as the server's drain
     does, waiting for every connection to give its place back."""
     drain.begin()

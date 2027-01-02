@@ -100,7 +100,7 @@ struct Request(Movable):
         self.query = query^
 
 
-trait Routes(Copyable, Movable):
+trait Routes(Copyable, Movable, Deinitable):
     """What a listener serves: the answer to each request.
 
     `serve` is called on a connection thread, concurrently with the other
