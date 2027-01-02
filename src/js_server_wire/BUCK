@@ -23,7 +23,8 @@ mojo_library(
 )
 
 # The test build of the program: `main_program`'s forwarding, with its clock read from the file its first argument
-# names (clocked/main.mojo). It is staged into the job-service suite's test alone and ships nowhere.
+# names (clocked/main.mojo). It is staged into the job-service suite's test alone and ships nowhere; the root's `mojo`
+# group builds it with the rest.
 mojo_binary(
     name = "js-lease-server-clocked",
     srcs = ["clocked/main.mojo"],
@@ -31,6 +32,7 @@ mojo_binary(
         ":js_server_wire_clock",
         "//src/js_lease_server:js_lease_server",
     ],
+    visibility = ["//:mojo"],
 )
 
 mojo_library(
