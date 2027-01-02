@@ -215,10 +215,10 @@ impl Engine {
     }
 
     /// Whether the engine holds a job allocation on `host` that holds one of the host ports
-    /// `ports`.
+    /// `ports`: none when `ports` is empty, which looks at no hold.
     pub(super) fn port_held_on(&self, host: &HostId, ports: &[u16]) -> bool {
         let mut here = self.jobs.values().filter(|hold| hold.host == *host);
-        here.any(|hold| hold.host_ports.iter().any(|port| ports.contains(port)))
+        !ports.is_empty() && here.any(|hold| hold.host_ports.iter().any(|p| ports.contains(p)))
     }
 
     /// Takes up the allocation of `job` on `host`, booking `booked` and the host ports
@@ -421,13 +421,13 @@ impl Engine {
         }
         self.sizes.set_bounds(bounds_of(self.capacities()));
         let day = day_of(now);
-        self.begin_curve_walk(nodes.keys(), queued, now);
+        timed!("walk.begin_curve"; self.begin_curve_walk(nodes.keys(), queued, now));
         self.note_oldest(queued, open, now);
         let mut walkers: Vec<Walker> = Vec::new();
         for job in queued.iter().skip(from) {
-            let sized = self.sized_job(job, day, open);
+            let sized = timed!("walk.size.sized", self.sized_job(job, day, open));
             if let Some(walker) = walker(&sized, now) {
-                walkers.push(self.shaped(walker, job, now));
+                walkers.push(timed!("walk.size.shaped", self.shaped(walker, job, now)));
             }
         }
         // Each host that could run a job but for a provider it names that is down there, and
@@ -471,6 +471,7 @@ impl Engine {
         self.hold_again(&mut walked, &holders);
         let behind = walked.waited.len();
         let order: Vec<usize> = (behind..walkers.len()).collect();
+        counted!("walk.jobs", order.len() as u64);
         let mut walk = JobWalk {
             engine: self,
             walkers: &walkers,
@@ -481,7 +482,7 @@ impl Engine {
             settled: false,
             now,
         };
-        let placed = js_sched::walk_on(&order, &mut walked, &mut walk);
+        let placed = timed!("walk.on", js_sched::walk_on(&order, &mut walked, &mut walk));
         let ends = std::mem::take(&mut walk.ends);
         let holders = std::mem::take(&mut walk.holders);
         #[cfg(any(test, feature = "test-support"))]
@@ -523,6 +524,7 @@ impl Engine {
         settled: &mut bool,
     ) -> Option<HostId> {
         // The whole-node requests are placed first, numbered in their own term.
+        begun!(since);
         self.whole_tick(now);
         let operation = self.sched.next_operation();
         self.sched
@@ -542,8 +544,11 @@ impl Engine {
                 self.book_refusal(&walker.job, map::worker(host), refusal);
             }
         }
-        let free = self.within_memory(walker, free);
-        let curved = self.by_curve(walker, free);
+        ended!("try.open", since);
+        counted!("try.open.hosts", free.len() as u64);
+        let free = timed!("try.memory", self.within_memory(walker, free));
+        counted!("try.curve.hosts", free.len() as u64);
+        let curved = timed!("try.curve", self.by_curve(walker, free));
         let only: BTreeSet<_> = curved.hosts.into_iter().map(map::worker).collect();
         let rest: BTreeSet<_> = curved.rest.into_iter().map(map::worker).collect();
         if only.is_empty() {
@@ -681,8 +686,10 @@ impl SchedPlacer {
         sinks: (&dyn JobStarts, &dyn PassMetrics),
     ) -> Result<Vec<JobId>, JobStoreError> {
         let _pass = self.pass();
-        let taken = self.taken(jobs, hosts, sinks.1)?;
-        self.pass_seen(jobs, hosts, sinks, taken, None)
+        timed!("pass", {
+            let taken = timed!("pass.tables", self.taken(jobs, hosts, sinks.1))?;
+            self.pass_seen(jobs, hosts, sinks, taken, None)
+        })
     }
 
     /// The steps of a pass ([`SchedPlacer::place_jobs_with`]) on `tables`, the job tables it
@@ -714,8 +721,10 @@ impl SchedPlacer {
         let (store_now, oldest) = super::jobs_oldest::read(jobs, tables);
         // The classes of every job queued or live are in use, whether this pass walks it or not,
         // before the jobs freed teach their classes (`crate::sizes`).
-        self.engine().sizes().retain_in_use(queued, live);
-        self.learn_freed(jobs, live);
+        timed!("pass.learn"; {
+            self.engine().sizes().retain_in_use(queued, live);
+            self.learn_freed(jobs, live);
+        });
         let now = self.now();
         let ready = placeable(queued, live, hosts.open, now);
         let from = resume.and_then(|resume| resume.matching((hosts.open, now), &ready));
@@ -747,7 +756,7 @@ impl SchedPlacer {
             settings: hosts.whole,
             store_now,
         };
-        let steps = {
+        let steps = timed!("pass.sync", {
             let mut engine = self.engine();
             // The job of an allocation the engine does not hold is read from the store, once,
             // after a restart; a read that fails takes it up as an action, which books no VM
@@ -762,8 +771,8 @@ impl SchedPlacer {
                 Some(_) => Vec::new(),
                 None => engine.whole_jobs(&input, now),
             }
-        };
-        self.read_live_curves(jobs, live);
+        });
+        timed!("pass.live_curves"; self.read_live_curves(jobs, live));
         let mut noted = Noted {
             codes: queued
                 .iter()
@@ -795,12 +804,12 @@ impl SchedPlacer {
             }
         }
         let walk = (&ready[..], behind, seed);
-        let (decided, waiting, end, curved) = {
+        let (decided, waiting, end, curved) = timed!("pass.walk", {
             let mut engine = self.engine();
             engine.watch_oldest(oldest.as_ref().map(|oldest| oldest.job().clone()));
             let (decided, waiting, end) = engine.walk_from(walk, hosts.open, now, true);
             (decided, waiting, end, engine.take_oldest_room())
-        };
+        });
         if let Some(oldest) = oldest {
             oldest.told((hosts.open, live.as_slice()), curved, metrics);
         }
@@ -808,6 +817,7 @@ impl SchedPlacer {
             .is_empty()
             .then(|| Resume::new(&ready, hosts.open, end));
         self.engine().take_refused().announce(metrics);
+        begun!(since);
         let mut pictured = room::Pictured::of(live);
         for (job, host, booked, mut placement) in self.sized_from_of(&ready, decided, now) {
             placement.queue = noted.placed(&job, &host);
@@ -831,6 +841,7 @@ impl SchedPlacer {
                 }
             }
         }
+        ended!("pass.commit", since);
         let mut waits: BTreeMap<JobId, Outcome> = waiting
             .into_iter()
             .map(|(job, capable)| (job, Outcome::Waiting { capable }))

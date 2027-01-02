@@ -688,10 +688,51 @@ fn a_class_that_measured_its_memory_and_kept_no_curve_ends_the_chain_after_a_cla
         Some(3 * GIB)
     );
     let mut cache = CurveCache::default();
-    cache.curves.insert((kin, Resource::Memory), None);
+    cache
+        .curves
+        .entry(Resource::Memory)
+        .or_default()
+        .insert(kin, None);
     let memory = sizes.ahead_of(&keys, Resource::Memory, (0, now()), &mut cache);
     let memory = memory.expect("bounds are known");
     assert!(memory.has_run);
     assert_eq!(memory.curve.map(|curve| curve.values().len()), Some(10));
     assert_eq!(memory.flat, 2 * GIB);
+}
+
+/// Asserts when a walk reads the curve an earlier walk made of a class ([`CurveCache`]): at the
+/// same time, the class as it was, the curve made then (no curve is made); once the class is
+/// taught a run, a curve made anew; an hour later, when its runs weigh otherwise, the curve read
+/// again by their new weights (none made); and after a walk that did not read it, a curve made
+/// anew. Each walk answers what a cache of its own answers.
+/// Catches a kept curve read after its class was taught or its runs' weights changed, and a cache
+/// that keeps every curve it made.
+#[test]
+fn a_kept_curve_is_read_only_while_its_class_and_its_runs_weights_are_as_they_were() {
+    let tables = Tables::new();
+    let mut sizes = sizes_in(Curves::On);
+    teach_both(&mut sizes, &tables, ("fall", 24), (16, 512, 60));
+    let keys = JobSizes::mean_keys_of(&queued_of(&tables, "q-fall", "fall"));
+    let later = FarmTime::from_millis(now().as_millis() + 3_600_000);
+    let mut cache = CurveCache::default();
+    // A walk at `at`: what it made and read again, after checking its answer.
+    let walk = |sizes: &JobSizes, at: FarmTime, cache: &mut CurveCache| {
+        cache.clear();
+        let _ = crate::pass_work::take();
+        let kept = sizes.ahead_of(&keys, Resource::Cpu, (0, at), cache);
+        let work = crate::pass_work::take();
+        let own = sizes.ahead_of(&keys, Resource::Cpu, (0, at), &mut CurveCache::default());
+        assert!(kept.as_ref().is_some_and(|kept| kept.curve.is_some()));
+        assert_eq!(kept, own);
+        let count = |what| work.counts.get(what).copied().unwrap_or(0);
+        (count("class_curve.made"), count("class_curve.weighed"))
+    };
+    assert_eq!(walk(&sizes, now(), &mut cache), (1, 0));
+    assert_eq!(walk(&sizes, now(), &mut cache), (0, 0));
+    let more = series_run(&tables, ("fall-more", "fall"), (&[16; 30], 2));
+    sizes.observe(&more, bk());
+    assert_eq!(walk(&sizes, now(), &mut cache), (1, 0));
+    assert_eq!(walk(&sizes, later, &mut cache), (0, 1));
+    cache.clear();
+    assert_eq!(walk(&sizes, later, &mut cache), (1, 0));
 }

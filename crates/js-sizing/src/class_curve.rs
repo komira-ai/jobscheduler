@@ -67,6 +67,11 @@ pub struct ClassCurve {
     combine: Combine,
     period_secs: u16,
     runs: Vec<CurveRun>,
+    /// Each point of the curve as [`ClassCurve::at`] reads it, from the first to the last a kept
+    /// run reached: what a point reads is the same whatever the age of the job it is read for (the
+    /// module docs), so the points are read once, when the curve is made, for every job of every
+    /// age it is read for.
+    points: Vec<u64>,
 }
 
 impl ClassCurve {
@@ -91,11 +96,53 @@ impl ClassCurve {
                 points: run.at_period(u32::from(period_secs)),
             })
             .collect();
-        Some(Self {
+        let mut curve = Self {
             combine,
             period_secs,
             runs,
-        })
+            points: Vec::new(),
+        };
+        curve.points = curve.read_points();
+        Some(curve)
+    }
+
+    /// The curve [`ClassCurve::of`] makes of the profile this curve was made of at a time its kept
+    /// runs weigh `weights` ([`Profile::weights`], the oldest first): this curve's runs, read again
+    /// by those weights.
+    #[must_use]
+    pub fn weighed(&self, weights: &[u64]) -> Self {
+        let runs = self.runs.iter().zip(weights);
+        let runs = runs.map(|(run, weight)| CurveRun {
+            weight: *weight,
+            ..run.clone()
+        });
+        let mut curve = Self {
+            combine: self.combine,
+            period_secs: self.period_secs,
+            runs: runs.collect(),
+            points: Vec::new(),
+        };
+        curve.points = curve.read_points();
+        curve
+    }
+
+    /// Every point of the curve, from the first to the last a kept run reached, each read over
+    /// the kept runs that reached it: for CPU their weighted mean, for memory the largest weighted
+    /// mean over the runs at least as long as one of them ([`ClassCurve::at`]).
+    fn read_points(&self) -> Vec<u64> {
+        let counted: Vec<&CurveRun> = self.runs.iter().collect();
+        let last = counted.iter().map(|run| run.points.len()).max();
+        let points = 0..last.unwrap_or(0);
+        if self.reads_longest() {
+            let mut longest_first = counted;
+            longest_first.sort_by_key(|run| std::cmp::Reverse(run.points.len()));
+            let read = |point| self.longest_mean_of(&longest_first, point);
+            points.map(read).collect()
+        } else {
+            points
+                .map(|point| self.mean_of(&counted, point, true))
+                .collect()
+        }
     }
 
     /// The seconds a point of the curve covers.
@@ -117,7 +164,17 @@ impl ClassCurve {
     /// job has outlived every one.
     #[must_use]
     pub fn at(&self, age_ms: u64) -> Option<JobCurve> {
-        self.mean_at(age_ms, false)
+        if self.runs.iter().all(|run| run.length_ms < age_ms) {
+            return None;
+        }
+        let period_ms = u64::from(self.period_secs) * 1_000;
+        let first = usize::try_from(age_ms / period_ms).unwrap_or(usize::MAX);
+        let values = self.points.get(first..).unwrap_or_default();
+        Some(JobCurve::new(
+            period_ms,
+            age_ms % period_ms,
+            values.to_vec(),
+        ))
     }
 
     /// The curve of a job `age_ms` old as placement once read it (the module docs): each point the
@@ -126,39 +183,17 @@ impl ClassCurve {
     /// kept run is that long.
     #[must_use]
     pub fn at_ended0(&self, age_ms: u64) -> Option<JobCurve> {
-        self.mean_at(age_ms, true)
-    }
-
-    /// The curve of a job `age_ms` old: each point read over the kept runs that reached it
-    /// ([`ClassCurve::at`]), or, when `ended0` is set, the mean over the runs at least `age_ms`
-    /// long, a run that ended counting 0.
-    fn mean_at(&self, age_ms: u64, ended0: bool) -> Option<JobCurve> {
         let counted: Vec<&CurveRun> = self
             .runs
             .iter()
-            .filter(|run| !ended0 | (run.length_ms >= age_ms))
+            .filter(|run| run.length_ms >= age_ms)
             .collect();
-        if self.runs.iter().all(|run| run.length_ms < age_ms) {
-            return None;
-        }
+        let last = counted.iter().map(|run| run.points.len()).max()?;
         let period_ms = u64::from(self.period_secs) * 1_000;
         let first = usize::try_from(age_ms / period_ms).unwrap_or(usize::MAX);
-        let last = counted
-            .iter()
-            .map(|run| run.points.len())
-            .max()
-            .unwrap_or(0);
-        let values = if ended0 || !self.reads_longest() {
-            (first..last)
-                .map(|point| self.mean_of(&counted, point, !ended0))
-                .collect()
-        } else {
-            let mut longest_first = counted;
-            longest_first.sort_by_key(|run| std::cmp::Reverse(run.points.len()));
-            (first..last)
-                .map(|point| self.longest_mean_of(&longest_first, point))
-                .collect()
-        };
+        let values = (first..last)
+            .map(|point| self.mean_of(&counted, point, false))
+            .collect();
         Some(JobCurve::new(period_ms, age_ms % period_ms, values))
     }
 
@@ -166,24 +201,18 @@ impl ClassCurve {
     /// when `survivors` is set, rounded to the nearest (half up) in the output unit. The runs it
     /// is over weigh alike when none has a weight.
     fn mean_of(&self, counted: &[&CurveRun], point: usize, survivors: bool) -> u64 {
-        let over: Vec<&CurveRun> = counted
+        let over = counted
             .iter()
-            .copied()
-            .filter(|run| !survivors | (run.points.len() > point))
-            .collect();
-        let mut weights: Vec<u128> = over.iter().map(|run| u128::from(run.weight)).collect();
-        if weights.iter().sum::<u128>() == 0 {
-            weights.iter_mut().for_each(|weight| *weight = 1);
+            .filter(|run| !survivors | (run.points.len() > point));
+        let weighed = over.clone().any(|run| run.weight != 0);
+        let (mut total, mut weights) = (0u128, 0u128);
+        for run in over {
+            let weight = if weighed { u128::from(run.weight) } else { 1 };
+            let figure = run.points.get(point).map_or(0, |held| self.figure(*held));
+            total += weight * figure;
+            weights += weight;
         }
-        let total: u128 = over
-            .iter()
-            .zip(&weights)
-            .map(|(run, weight)| {
-                let figure = run.points.get(point).map_or(0, |held| self.figure(*held));
-                weight * figure
-            })
-            .sum();
-        rounded(total, weights.iter().sum::<u128>())
+        rounded(total, weights)
     }
 
     /// Whether the curve's points are read by [`ClassCurve::longest_mean_of`].

@@ -435,9 +435,7 @@ impl JobSizes {
     /// client and platform); `None` when it names none, or names its own class.
     #[must_use]
     pub fn fallback_key_of(job: &JobRecord) -> Option<Key> {
-        let fallback = job.spec.labels.get(SIZE_FALLBACK_LABEL)?;
-        let key = key_under(job, label_hash(fallback));
-        (key != Self::key_of(job)).then_some(key)
+        fallback_under(job, &Self::key_of(job))
     }
 
     /// The estimator's key of the whole history of `job`'s client on `job`'s platform: every
@@ -867,6 +865,13 @@ fn named_class(job: &JobRecord) -> Option<&str> {
         .as_ref()
         .map(HistoryKey::as_str)
         .or_else(|| spec.labels.get(SIZE_CLASS_LABEL))
+}
+
+/// [`JobSizes::fallback_key_of`] `job`, whose own key is `own`.
+fn fallback_under(job: &JobRecord, own: &Key) -> Option<Key> {
+    let fallback = job.spec.labels.get(SIZE_FALLBACK_LABEL)?;
+    let key = key_under(job, label_hash(fallback));
+    (key != *own).then_some(key)
 }
 
 /// The estimator's key of the class whose hash is `hash`, under `job`'s client and platform,

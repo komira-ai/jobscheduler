@@ -304,3 +304,32 @@ fn fifteen_scored_runs_are_too_little_history_and_sixteen_are_enough() {
     let enough = MemoryChecks::of(&class(&[(&runs, 24)]), &window(12), &held(0, 0));
     assert!(enough.scored && enough.pass());
 }
+
+/// Asserts the remaining maxima read alone ([`RemainingMax::from_first_run`]) are the curve's:
+/// for the runs of the sparse end above, from one run to many, at every age from 0 to 40 s (past
+/// every run), and for runs that miss and runs that do not; and that a profile with no kept run
+/// has none, as it has no curve. Catches remaining maxima read alone that differ from the curve a
+/// class's held-out checks were scored against.
+#[test]
+fn the_remaining_maxima_read_alone_are_the_curves() {
+    let base = series(&[(10, 1000), (10, 3000)]);
+    let long = series(&[(10, 1000), (10, 3000), (10, 1500)]);
+    let (low, high) = (series(&[(20, 900)]), series(&[(25, 3600)]));
+    for runs in [1, 3, 24] {
+        let p = class(&[(&base, runs), (&long, 2)]);
+        let spans = TailSpans::default();
+        let curve = MemoryCurve::from_first_run((&p, &spans), 4 * GIB, E).unwrap();
+        let alone = RemainingMax::from_first_run(&p, 4 * GIB, E).unwrap();
+        assert_eq!(alone.age0(), curve.age0());
+        for age_ms in (0..=40_000).step_by(1_000) {
+            assert_eq!(alone.remaining_max(age_ms), curve.remaining_max(age_ms));
+        }
+        for run in [&low, &high, &base, &long] {
+            assert_eq!(alone.misses(pts(run)), curve.misses(pts(run)));
+        }
+        assert!(alone.misses(pts(&high)));
+        assert!(!alone.misses(pts(&low)));
+    }
+    let none = Profile::new(MEMORY_UNIT);
+    assert_eq!(RemainingMax::from_first_run(&none, 4 * GIB, E), None);
+}

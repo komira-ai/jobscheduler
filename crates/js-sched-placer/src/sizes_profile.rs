@@ -73,9 +73,9 @@ use std::cmp::Reverse;
 use js_jobs::{JobId, JobRecord, JobResult};
 use js_sizing::{
     CPU_PRESSURE_MAX_PERMILLE, CPU_UNIT, Checks, HeldOut, HeldOutWindow, JobCurve, Key,
-    MEMORY_SLOTS, MEMORY_UNIT, MemoryChecks, MemoryCurve, Outcome, Profile, Run, RunCurves,
-    RunSeries, SeriesWindow, StoredClass, StoredMemoryChecks, StoredTailSpans, TailSpans,
-    in_curve_slots,
+    MEMORY_SLOTS, MEMORY_UNIT, MemoryChecks, MemoryCurve, Outcome, Profile, RemainingMax, Run,
+    RunCurves, RunSeries, SeriesWindow, StoredClass, StoredMemoryChecks, StoredTailSpans,
+    TailSpans, in_curve_slots,
 };
 use js_types::MemorySeries;
 use js_types::sched::FarmTime;
@@ -264,16 +264,17 @@ impl ClassProfile {
 
     /// Scores the run `memory` records (`run` as the estimator takes it, ended at `ended_ms`)
     /// against the memory curve the class has before it learns the run, read with the run's own
-    /// flat booking: whether its series stayed within the remaining maximum (check 3) and its
-    /// exact peak within the age-0 charge (check 4). A class with no curve yet, a run with no
-    /// whole series and a run with no peak pass the check they cannot be scored by.
+    /// flat booking ([`RemainingMax`], all of the curve the checks read): whether its series
+    /// stayed within the remaining maximum (check 3) and its exact peak within the age-0 charge
+    /// (check 4). A class with no curve yet, a run with no whole series and a run with no peak
+    /// pass the check they cannot be scored by.
     fn hold_out(&mut self, memory: Option<&Read>, run: &Run, ended_ms: u64) {
         // A run booked no memory (a whole host) has no flat to hold the curve to.
         let flat = match run.booked_memory_bytes {
             0 => u64::MAX,
             booked => booked,
         };
-        let curve = MemoryCurve::from_first_run(self.memory_runs(), flat, ended_ms);
+        let curve = RemainingMax::from_first_run(&self.memory, flat, ended_ms);
         let whole = memory.filter(|read| !read.partial).map(|read| RunSeries {
             granularity_secs: read.granularity_secs,
             points: &read.points,

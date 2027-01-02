@@ -134,6 +134,51 @@ pub(crate) struct Report {
     /// server derives from its memory limit, and the classes let go: the gate holds none let go
     /// ([`super::gate::judge`]).
     pub(crate) profiles: Option<ProfileMemory>,
+    /// The placements the passes made ([`Placements`]), which the gate does not hold.
+    pub(crate) placements: Placements,
+}
+
+/// The placements the passes of a replay made, in the order they made them, each as its run, its
+/// host and when, in milliseconds since the origin: how many, and the 64-bit FNV-1a digest of that
+/// log, each number in 8 bytes little-endian, so that the placements of two placers are compared
+/// byte for byte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Placements {
+    /// How many placements the passes made.
+    pub(crate) count: u64,
+    /// The digest of their log.
+    pub(crate) digest: u64,
+}
+
+impl Default for Placements {
+    fn default() -> Self {
+        Self {
+            count: 0,
+            digest: 0xcbf2_9ce4_8422_2325,
+        }
+    }
+}
+
+impl Placements {
+    /// Adds the placement of run `run` on host `host` at `ms` to the log.
+    pub(crate) fn add(&mut self, run: usize, host: usize, ms: u64) {
+        for word in [run as u64, host as u64, ms] {
+            for byte in word.to_le_bytes() {
+                self.digest = (self.digest ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        self.count += 1;
+    }
+}
+
+impl std::fmt::Display for Placements {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "placements: {} by the passes, digest {:016x}",
+            self.count, self.digest
+        )
+    }
 }
 
 impl Report {
@@ -498,6 +543,7 @@ impl<'a> Measure<'a> {
             watched: Watched::default(),
             by_job: self.by_job.text(),
             profiles: None,
+            placements: Placements::default(),
         }
     }
 }

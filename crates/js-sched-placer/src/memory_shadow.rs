@@ -171,10 +171,13 @@ impl Engine {
         self.memory
             .remaining_since
             .retain(|job, _| ids.contains(job));
-        let of = |job: &JobRecord| Queued {
-            key: leaves_memory(job).then(|| JobSizes::key_of(job)),
-            class: class_name(job),
-            mean_keys: leaves_memory(job).then(|| JobSizes::mean_keys_of(job)),
+        let of = |job: &JobRecord| {
+            let mean_keys = leaves_memory(job).then(|| JobSizes::mean_keys_of(job));
+            Queued {
+                key: mean_keys.as_ref().map(|keys| keys.own.clone()),
+                class: class_name(job),
+                mean_keys,
+            }
         };
         self.memory.queued = queued.iter().map(|job| (job.id.clone(), of(job))).collect();
         self.memory.placed.clear();

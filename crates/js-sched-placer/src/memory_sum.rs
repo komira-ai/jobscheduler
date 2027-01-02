@@ -53,11 +53,13 @@
 //!   CPU sum of a host with no reading is. The host term reads what the actions group held,
 //!   which holds nothing outside the jobs, so it never holds `N`: the two are counted once each.
 //!
-//! A queued job is tested by its own curve from age 0 ([`Engine::queued_memory`]), the curve it is
-//! added to its host's sum by once placed. A host fits it when, at every point of that curve above
-//! 0, the largest total over the point plus the point is within the host's schedulable memory: for
-//! every `s`, the jobs' terms at `s`, the new job's curve at `s`, `L`, the host term at `s` and `N`
-//! together are at most the capacity.
+//! A queued job is tested by its own curve from age 0 ([`Engine::queued_memory_by`]), the curve it
+//! is added to its host's sum by once placed. A host fits it when, at every point of that curve
+//! above 0, the largest total over the point plus the point is within the host's schedulable
+//! memory: for every `s`, the jobs' terms at `s`, the new job's curve at `s`, `L`, the host term at
+//! `s` and `N` together are at most the capacity.
+//!
+//! [`JobSizes::ahead_of`]: crate::sizes::JobSizes::ahead_of
 
 use js_jobs::{JobId, JobRecord};
 use js_sizing::{HostSum, JobCurve, JobTerm};
@@ -68,7 +70,7 @@ use super::Engine;
 use super::curve_room::{LiveJob, leaves_memory};
 use super::memory_room::{FOR_LIFE_MS, HostCharge};
 use crate::map;
-use crate::sizes::{Ahead, Curves, JobSizes, Resource};
+use crate::sizes::{Ahead, Curves, MeanKeys, Resource};
 
 /// The host term, signed: what the reading `used` shows beyond what the jobs it saw are predicted
 /// to hold (`in_reading`) and the scheduler's other leases `leases`, held to the 64 bits the sum
@@ -150,6 +152,8 @@ impl Engine {
     /// ([`JobSizes::ahead_of`]), its booking for its life when it named its memory or its record
     /// is not read, and its booking for its life while no host's bounds are known
     /// ([`memory_term`]).
+    ///
+    /// [`JobSizes::ahead_of`]: crate::sizes::JobSizes::ahead_of
     fn live_memory(&mut self, held: &LiveJob, age_ms: u64, now: FarmTime) -> JobCurve {
         let Some(keys) = &held.mean_keys else {
             return JobCurve::held(held.memory_bytes, FOR_LIFE_MS);
@@ -166,10 +170,14 @@ impl Engine {
     /// once placed: its class's, target class's or kind's curve at age 0 when it left its memory at
     /// 0 ([`Engine::live_memory`] reads a live job by the same curve at its age), its flat figure
     /// for its life when none of them has one ([`memory_term`]), `booked` for its life when it
-    /// named its memory; nothing under [`Curves::Off`], which judges no memory by curve.
-    pub(super) fn queued_memory(
+    /// named its memory; nothing under [`Curves::Off`], which judges no memory by curve. `keys`
+    /// are the job's keys ([`JobSizes::mean_keys_of`]), which the walk read once.
+    ///
+    /// [`JobSizes::mean_keys_of`]: crate::sizes::JobSizes::mean_keys_of
+    pub(super) fn queued_memory_by(
         &mut self,
         job: &JobRecord,
+        keys: &MeanKeys,
         booked: u64,
         now: FarmTime,
     ) -> JobCurve {
@@ -179,12 +187,23 @@ impl Engine {
         if !leaves_memory(job) {
             return JobCurve::held(booked, FOR_LIFE_MS);
         }
-        let keys = JobSizes::mean_keys_of(job);
         let curves = &mut self.book.curves;
         let ahead = self
             .sizes
-            .ahead_of(&keys, Resource::Memory, (0, now), curves);
+            .ahead_of(keys, Resource::Memory, (0, now), curves);
         memory_term(ahead, booked)
+    }
+
+    /// [`Engine::queued_memory_by`] of `job` under the keys it is read by now.
+    #[cfg(test)]
+    pub(super) fn queued_memory(
+        &mut self,
+        job: &JobRecord,
+        booked: u64,
+        now: FarmTime,
+    ) -> JobCurve {
+        let keys = crate::sizes::JobSizes::mean_keys_of(job);
+        self.queued_memory_by(job, &keys, booked, now)
     }
 }
 

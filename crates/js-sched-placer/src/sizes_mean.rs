@@ -12,7 +12,7 @@ use super::JobSizes;
 /// What a job's rows and flat figure are read from: its class, its target class and its target
 /// kind class when it has them, its fallback class when it names one, its client's whole history,
 /// and the operating system it names, for the cold memory.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct MeanKeys {
     /// Its class's key ([`JobSizes::key_of`]).
     pub(crate) own: Key,
@@ -34,11 +34,14 @@ pub(crate) struct MeanKeys {
 impl JobSizes {
     /// The keys `job`'s flat figure is read from.
     pub(crate) fn mean_keys_of(job: &JobRecord) -> MeanKeys {
+        let own = Self::key_of(job);
+        let fallback = super::fallback_under(job, &own);
+        let target = super::target::target_under(job, [Some(&own), fallback.as_ref()]);
         MeanKeys {
-            own: Self::key_of(job),
-            target: Self::target_key_of(job),
+            own,
+            target,
             target_kind: Self::target_kind_key_of(job),
-            fallback: Self::fallback_key_of(job),
+            fallback,
             client: Self::client_key_of(job),
             os: job.spec.constraints.os.clone().unwrap_or_default(),
         }

@@ -9,7 +9,7 @@ use js_cpu_replay::runs::Runs;
 use js_sched_placer::sizes::ColdSize;
 
 use super::gate;
-use super::replay::{Settings, replay};
+use super::replay::{Settings, replay_costed};
 
 /// A gibibyte, in bytes.
 pub(crate) const GIB: u64 = 1 << 30;
@@ -156,7 +156,7 @@ pub(crate) fn gate_part(
     (file, window, settings): (&[u8], (u64, u64), Settings),
     baseline: &str,
 ) {
-    let report = replay(&recorded(file, window), settings);
+    let (report, costs) = replay_costed(&recorded(file, window), settings);
     let failures = gate::judge(&report, &gate::parse(baseline).unwrap());
     assert!(
         failures.is_empty(),
@@ -165,6 +165,9 @@ pub(crate) fn gate_part(
         failures.join("\n"),
         gate::write(&report, &baseline_comment(part))
     );
-    let text = format!("the {part}:\n{report}\n{}", report.by_job);
+    let text = format!(
+        "the {part}:\n{report}\n{}\n{}\n\n{costs}",
+        report.by_job, report.placements
+    );
     std::io::Write::write_all(&mut std::io::stdout().lock(), text.as_bytes()).unwrap();
 }
