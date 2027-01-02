@@ -24,6 +24,7 @@ from js_jobs import JobStore, RandomIds
 from js_state import Fake, Flaw
 
 from js_job_service.bearer import Bearer
+from js_job_service.caller import identify
 from js_job_service.service import JobService
 from js_job_service.submit import SubmitCtx
 from js_job_service.testing import (
@@ -137,6 +138,22 @@ def test_a_request_without_a_token_is_refused_before_the_gateway() raises:
     assert_equal(Int(response.status), 401)
 
 
+def test_a_request_read_elsewhere_is_answered_as_its_caller() raises:
+    """`answer_as`, for a listener that read the request and checked its
+    bearer itself: the client submits and reads its job; with no caller the
+    read is refused as the dispatch with no context refuses it."""
+    var gateway = _gateway()
+    var ci = identify(clients(), String(TOKEN_CI).as_bytes())
+    var submitted = gateway.answer_as(ci, "POST", "/v1/jobs", "", List[UInt8](String(SPEC).as_bytes()))
+    assert_equal(Int(submitted.status), 201)
+    var read = gateway.answer_as(ci, "GET", "/v1/jobs/j1", "", List[UInt8]())
+    assert_equal(Int(read.status), 200)
+    assert_true(_text(read).find('"id":"j1"').or_else(-1) >= 0)
+    var nobody = gateway.answer_as(None, "GET", "/v1/jobs/j1", "", List[UInt8]())
+    assert_equal(Int(nobody.status), 500)
+    assert_equal(_text(nobody), '{"error":"internal"}')
+
+
 def test_a_request_with_no_context_has_no_caller() raises:
     var gateway = _gateway()
     var rt = _Rt.new(NoopSink(_placeholder=UInt8(0)))
@@ -170,6 +187,8 @@ def main() raises:
     print("test_the_operator_reaches_the_fleet_calls: PASS")
     test_a_request_without_a_token_is_refused_before_the_gateway()
     print("test_a_request_without_a_token_is_refused_before_the_gateway: PASS")
+    test_a_request_read_elsewhere_is_answered_as_its_caller()
+    print("test_a_request_read_elsewhere_is_answered_as_its_caller: PASS")
     test_a_request_with_no_context_has_no_caller()
     print("test_a_request_with_no_context_has_no_caller: PASS")
     test_a_body_the_service_cannot_take_is_named_before_the_call()

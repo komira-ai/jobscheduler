@@ -11,7 +11,7 @@ as JSON with the route's status, or an error `{"error", "field", "reason"}` that
 
 | Module | What it holds |
 | --- | --- |
-| `gateway` | `Gateway`, the dispatcher: `dispatch_with_ctx` serves as the context's caller, `dispatch` with none. |
+| `gateway` | `Gateway`, the dispatcher: `dispatch_with_ctx` serves as the context's caller, `dispatch` with none; `answer_as` serves a request another listener read, as the caller it checked. |
 | `serve` | The router: `Template`, the match of a path (a custom verb and more literals first), 404 and 405 with `Allow`, the 64 KiB `BODY_LIMIT`, the call and its response with the keys in order. |
 | `input`, `check` | A request message from the path, the query and the body: the checks (set by the path, set twice, exact integers), the decoding, the field to blame, and the id checks. |
 | `text`, `jsonx` | Percent-decoding with the UTF-8 rule, the job id grammar, members in key order, exact 64-bit integers. |
