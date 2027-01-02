@@ -68,8 +68,8 @@ comptime _NO_CACHE: StaticString = "Cache-Control: no-store\r\nPragma: no-cache\
 
 struct Request(Movable):
     """One request as the listener read it: its method, its path and query
-    string, and its body, or that the body was longer than `BODY_LIMIT` and
-    was not read."""
+    string, its `Authorization` header, and its body, or that the body was
+    longer than `BODY_LIMIT` and was not read."""
 
     var method: String
     """The method: `POST`, `GET`, or `OTHER` for the rest."""
@@ -83,6 +83,8 @@ struct Request(Movable):
     var query: String
     """The query string: the text after the `?` of the request target, empty
     when it has none."""
+    var authorization: String
+    """The value of the `Authorization` header, empty when it has none."""
 
     def __init__(
         out self,
@@ -91,13 +93,16 @@ struct Request(Movable):
         var body: List[UInt8],
         too_large: Bool,
         var query: String = String(),
+        var authorization: String = String(),
     ):
-        """The request of the given parts (no query by default)."""
+        """The request of the given parts (no query and no `Authorization`
+        by default)."""
         self.method = method^
         self.path = path^
         self.body = body^
         self.too_large = too_large
         self.query = query^
+        self.authorization = authorization^
 
 
 trait Routes(Copyable, Movable, Deinitable):

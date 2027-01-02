@@ -89,6 +89,9 @@ from .refused import Reply
 from .routes import BODY_LIMIT, Request, Routes
 
 
+comptime AUTHORIZATION: StaticString = "authorization"
+"""The header a request's `authorization` is read from (the parser's header
+names are lowercase)."""
 comptime ACCEPT_THREAD: StaticString = "js-agent-acc"
 """The name of the accept thread."""
 comptime CONNECTION_LANE: StaticString = "js-agent-conn"
@@ -150,14 +153,15 @@ def _reason(status: Int) -> StaticString:
 
 def answer_text(reply: Reply, close: Bool) -> String:
     """The HTTP/1.1 answer of `reply`: its status line, `Content-Type` when it
-    has a body, `Content-Length`, its headers, `Allow: POST` on a 405 and
-    `Connection: close` when `close`."""
+    has a body, `Content-Length`, its headers, `Allow: POST` on a 405 whose
+    headers name no `Allow` of their own, and `Connection: close` when
+    `close`."""
     var text = "HTTP/1.1 " + String(reply.status) + " " + String(_reason(reply.status)) + "\r\n"
     if reply.body.byte_length() > 0:
         text += "Content-Type: application/json\r\n"
     text += "Content-Length: " + String(reply.body.byte_length()) + "\r\n"
     text += reply.headers
-    if reply.status == 405:
+    if reply.status == 405 and not reply.headers.startswith("Allow:") and "\r\nAllow:" not in reply.headers:
         text += "Allow: POST\r\n"
     if close:
         text += "Connection: close\r\n"
@@ -429,12 +433,14 @@ struct _Connection[R: Routes, C: Clock & Copyable](IoWork):
                     body.append(self.pending[i])
                 self._drop_pending(length)
             served += 1
+            var authorization = head.request.headers.get(String(AUTHORIZATION), String())
             var request = Request(
                 method_name(head.request.method),
                 head.request.path.copy(),
                 body^,
                 too_large,
                 head.request.query_string.copy(),
+                authorization^,
             )
             var reply = self.shared.routes.serve(request, host)
             var close = (
@@ -567,16 +573,17 @@ struct AgentListener[R: Routes, C: Clock & Copyable](Movable):
         port: UInt16,
         cert_pem: String,
         key_pem: String,
-        client_ca: String,
+        client_ca: Optional[String],
     ) raises -> Self:
         """Listens on `ip_be`:`port` (0: a port the kernel picks), serving
-        `cert_pem` with `key_pem` and asking clients for a certificate that
-        chains to the PEM file `client_ca`, and starts the accept thread and
-        the connection lane. Raises what the TLS setup, the socket or a lane
+        `cert_pem` with `key_pem`, asking clients for a certificate that
+        chains to the PEM file `client_ca` when one is given (none: no client
+        certificate is asked for), and starts the accept thread and the
+        connection lane. Raises what the TLS setup, the socket or a lane
         refuses."""
         tls_init()
         var alpn: List[String] = ["http/1.1"]
-        var tls = ArcPointer(_Tls(ServerTls(cert_pem, key_pem, alpn, Optional[String](client_ca))))
+        var tls = ArcPointer(_Tls(ServerTls(cert_pem, key_pem, alpn, client_ca)))
         var listener = TcpListener.bind(ip_be, port, _BACKLOG)
         var bound = listener.local_port()
         var most = max(Int(limits.max_connections), 1)

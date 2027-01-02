@@ -747,10 +747,44 @@ struct _OwnRoutes(Routes):
     def serve(self, request: Request, host: Optional[HostId]) -> Reply:
         if request.method == "GET" and request.path == "/healthz":
             return Reply(200, String(), String("ok"))
+        if request.path == "/authorization":
+            return Reply(200, String(), "[" + request.authorization + "]")
         var who = String("none")
         if host:
             who = String(host.value().as_str())
         return Reply(200, String(), who + " " + request.path + " ?" + request.query)
+
+
+def test_a_listener_without_a_client_ca_hands_the_routes_the_authorization_header() raises:
+    """A listener started with no client CA asks for no certificate: a client
+    without one is served, and the routes are handed the request's
+    `Authorization` value (empty when it sends none)."""
+    var drain = Drain()
+    var listener = AgentListener[_OwnRoutes, ManualClock].start(
+        _OwnRoutes(),
+        drain,
+        Limits.default(),
+        ManualClock(),
+        inet_loopback_be(),
+        UInt16(0),
+        _text(String(TLS) + "leaf_cert.pem"),
+        _text(String(TLS) + "leaf_key.pem"),
+        None,
+    )
+    var url = "https://localhost:" + String(listener.port()) + "/authorization"
+    var tls = _Tls(KernelTcpConnector.new(), TlsTrust.from_pem_file(String(TLS) + "root_ca.pem"), Optional[ClientIdentity]())
+    var client = HttpClient[_Tls](config=HttpClientConfig.defaults(), connector=tls^)
+    var rt = _Rt.new(NoopSink(_placeholder=UInt8(0)))
+    ref reactor = rt.reactor()
+    var headers = HeaderMap()
+    headers.append(String("Authorization"), String("Bearer t0k"))
+    var given = client.send_buffered[_Rt](build_get_request(Url.parse(url), headers^), reactor)
+    assert_equal(String(unsafe_from_utf8=Span(given.body.bytes_ref())), "[Bearer t0k]")
+    var none = client.send_buffered[_Rt](build_get_request(Url.parse(url), HeaderMap()), reactor)
+    assert_equal(String(unsafe_from_utf8=Span(none.body.bytes_ref())), "[]")
+    _ = client^
+    _ = rt^
+    _finish(listener, drain)
 
 
 def test_a_listener_serves_any_routes_with_the_certificates_host_and_the_query() raises:
@@ -816,7 +850,8 @@ def test_a_head_the_listener_does_not_serve() raises:
 
 def test_the_answer_text() raises:
     """An answer with a body names its type and length; a 405 says what it
-    allows; a closing one says so; an unknown method is named `OTHER`."""
+    allows, unless its headers already do (first or after another); a closing
+    one says so; an unknown method is named `OTHER`."""
     var json = answer_text(Reply(200, "Pragma: no-cache\r\n", "{}"), False)
     assert_equal(
         json,
@@ -825,6 +860,14 @@ def test_the_answer_text() raises:
     assert_equal(
         answer_text(Reply.empty(405), True),
         "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nAllow: POST\r\nConnection: close\r\n\r\n",
+    )
+    assert_equal(
+        answer_text(Reply(405, "Allow: GET\r\n", String()), False),
+        "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nAllow: GET\r\n\r\n",
+    )
+    assert_equal(
+        answer_text(Reply(405, "Pragma: no-cache\r\nAllow: GET\r\n", String()), False),
+        "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nPragma: no-cache\r\nAllow: GET\r\n\r\n",
     )
     var reasons: List[Int] = [400, 401, 403, 404, 409, 411, 413, 414, 429, 431, 501, 503, 505, 599]
     var texts: List[String] = [
@@ -870,6 +913,7 @@ def main() raises:
     test_limits_too_long_for_the_clock_end_at_its_last_instant()
     test_the_first_connection_after_the_drain_began_closes_the_listener()
     test_a_listener_serves_any_routes_with_the_certificates_host_and_the_query()
+    test_a_listener_without_a_client_ca_hands_the_routes_the_authorization_header()
     test_a_head_the_listener_does_not_serve()
     test_the_answer_text()
     print("test_listener: PASS")
