@@ -75,6 +75,7 @@
 # about a failed accept (komira's accept loop has its own).
 # =============================================================================
 
+from http_core.tls.s2n_shim import TlsConfig
 from async_rt.ops.waker_sink import NoopSink
 from async_rt.reactor.reactor import Reactor
 from async_rt.runtime.blocking_runtime import BlockingRuntime
@@ -227,6 +228,17 @@ struct CountedGrpc[G: GrpcDispatch & GrpcStreamDispatch](
         return self.inner.grpc_stream_kind(path)
 
 
+def job_tls(cert_pem: String, key_pem: String) raises -> TlsConfig:
+    """The TLS of the job port: `cert_pem` served with `key_pem`, offering
+    HTTP/2 (gRPC) and HTTP/1.1 (the gateway) by ALPN. Raises what the TLS
+    setup refuses (a pair that does not load)."""
+    var tls = TlsConfig()
+    tls.load_cert(cert_pem, key_pem)
+    var alpn: List[String] = ["h2", "http/1.1"]
+    tls.set_alpn_protocols(alpn)
+    return tls^
+
+
 struct JobPort[
     D: CtxRequestDispatcher, G: GrpcDispatch & GrpcStreamDispatch, C: Clock
 ](Movable):
@@ -252,13 +264,16 @@ struct JobPort[
         var grpc: Self.G,
         var clock: Self.C,
         requests: Drain,
+        var tls: Optional[TlsConfig] = None,
     ) raises:
         """Binds the listener `config` names (its limits are replaced by
         `limits`', and HTTP/2 with prior knowledge is turned on), and serves
         HTTP/1.1 to `dispatcher` behind the bearer check of `clients` and
         gRPC to `grpc`, counting each request and each call in `requests`.
         `grpc` holds the clients its own check admits: the same `clients`, as
-        the caller gives both. Raises what binding the listener raises."""
+        the caller gives both. With `tls` (`job_tls`) every connection is
+        TLS, and ALPN picks HTTP/2 or HTTP/1.1. Raises what binding the
+        listener raises."""
         var served = config
         served.h2_prior_knowledge = True
         served.limits = connection_limits(limits)
@@ -267,6 +282,7 @@ struct JobPort[
             router=Router(),
             grpc=CountedGrpc[Self.G](grpc^, requests),
             clock=clock^,
+            tls_config=tls^,
         )
         self._chain = MiddlewareChain()
         self._bearer = Bearer(clients^)

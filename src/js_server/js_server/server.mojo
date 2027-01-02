@@ -43,6 +43,8 @@
 # queued, then end.
 # =============================================================================
 
+from std.memory import ArcPointer
+
 from clock import Clock
 from js_config.config import Limits
 from js_state import Store
@@ -140,6 +142,21 @@ struct Server[T: StealableTask, S: Store, C: StoreCall, W: IoWork](Movable):
             store^, sessions, _tasks(limits) + 2
         )
         self = Self._start(limits, StoreSlot[Self.S, Self.C](lane^), worker_threads)
+
+    @staticmethod
+    def over_shared(
+        limits: Limits,
+        store: ArcPointer[Self.S],
+        sessions: Int,
+        worker_threads: Optional[Int],
+    ) raises -> Self:
+        """Starts the lanes as the constructor does, over `store`, a store the
+        job tables hold too: the store lane's calls and theirs go to the one
+        store and its one set of sessions. Raises as the constructor does."""
+        var lane = StoreLane[Self.S, Self.C](
+            shared=store, sessions=sessions, waiting=_tasks(limits) + 2
+        )
+        return Self._start(limits, StoreSlot[Self.S, Self.C](lane^), worker_threads)
 
     @staticmethod
     def without_store(
