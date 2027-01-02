@@ -103,6 +103,13 @@ struct StoreLane[S: Store, C: StoreCall](Movable):
         """Starts `sessions` threads, one per session, with a queue for at
         least `waiting` calls that wait for one (and at least 2). Raises, naming the lane,
         for fewer than one session or no room for a waiting call."""
+        self = Self(shared=ArcPointer[Self.S](store^), sessions=sessions, waiting=waiting)
+
+    def __init__(out self, *, shared: ArcPointer[Self.S], sessions: Int, waiting: Int) raises:
+        """The lane over `shared`, a store other holders call too (the job
+        tables over it): the lane's calls and theirs go to the one store, and
+        so to its one set of sessions. Starts the threads as the constructor
+        above does, and raises as it does."""
         if sessions < 1:
             raise Error(
                 STORE_LANE
@@ -118,7 +125,7 @@ struct StoreLane[S: Store, C: StoreCall](Movable):
         var queue = 2
         while queue < waiting:
             queue *= 2
-        self._store = ArcPointer[Self.S](store^)
+        self._store = shared.copy()
         self._lane = FixedLane[_Session[Self.S, Self.C]](STORE_LANE, sessions, queue)
         self._sessions = sessions
         self._queue = queue
