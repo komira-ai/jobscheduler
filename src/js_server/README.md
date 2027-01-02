@@ -24,7 +24,7 @@ CPUs, and a blocking pool that may grow to 512 threads. This one starts fixed la
 | `js_server.testing` | `HostCa` and `HostLeaf`: for tests, a CA and the host certificates of each shape it issues in memory (`shapes`), so none is kept in the repository |
 | `js_server.poller` | `Poller`, `Placing`, `PollerLoop`, `run`, `run_put_off`, `poked_pass`, `poll`, `PassWork`, `place_on_lane`: the placement poller (`crates/js-lease-server/src/poller.rs`) and the part of its pass that runs on the Pass lane |
 | `js_server.testing_poller` | `FakePlacing`: for tests, agents that queue jobs, place them in a pass and keep taints, on a clock the test moves |
-| `js_server.port` | `JobPort`: the job port, komira's server with the bearer check and the JSON gateway behind it on HTTP/1.1 and the gRPC binding on HTTP/2 with prior knowledge, or over TLS with ALPN (`job_tls`); `connection_limits`, `Counted`, `CountedGrpc` |
+| `js_server.port` | `JobPort`: the job port, komira's server with the bearer check and the JSON gateway behind it on HTTP/1.1 and the gRPC binding on HTTP/2 with prior knowledge; `connection_limits`, `Counted`, `CountedGrpc` |
 | `js_server.metrics_snapshot` | `Snapshot`, `JobsSeen`, `HostSeen`, `PlacerViews`, `read_jobs`, `placer_views`, `combine`: what a scrape reads of the job tables, the registry's hosts and the placer |
 | `js_server.metrics_render` | `render`: the text of a scrape, the families in Rust order (the recorder's are written by js_server_metrics) |
 | `js_server.metrics_placement` | `write_placement`: the placement families of the telemetry and the hosts' reports |

@@ -147,7 +147,6 @@ mojo_library(
         "tests/test_callbacks_start.mojo",
         "tests/test_drain.mojo",
         "tests/test_host_cert.mojo",
-        "tests/test_job_tls.mojo",
         "tests/test_metrics_curves.mojo",
         "tests/test_metrics_help_lines.mojo",
         "tests/test_metrics_oldest.mojo",
