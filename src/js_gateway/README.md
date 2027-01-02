@@ -37,6 +37,42 @@ assert_equal(answer.body(), '{"error":"unknown-job"}')
 assert_equal(Int(answer_of(CallStatus.unknown_job()).status), 404)
 ```
 
+## A request another listener read
+
+`answer_as` serves a request that a listener of its own read and whose bearer it checked, as the caller that check
+named: here the client `ci` submits a job and reads it back.
+
+<!-- mojo-hidden from std.testing import assert_equal -->
+```mojo
+from std.memory import ArcPointer
+from clock import ManualClock
+from js_jobs import JobStore, RandomIds
+from js_state import Fake, Flaw
+from js_job_service.caller import identify
+from js_job_service.service import JobService
+from js_job_service.submit import SubmitCtx
+from js_job_service.testing import CEILING_NS, START_NS, TOKEN_CI, Fixed, clients
+from js_gateway import Gateway
+
+var store = ArcPointer[Fake](Fake.with_flaw(ManualClock(START_NS), Flaw.NONE))
+var jobs = ArcPointer[JobStore[Fake, RandomIds]](JobStore[Fake, RandomIds].new(store.copy(), RandomIds()))
+var ctx = Optional[SubmitCtx[Fixed]](SubmitCtx[Fixed](CEILING_NS, Fixed(True)))
+var service = ArcPointer[JobService[Fake, RandomIds, Fixed, ManualClock]](
+    JobService[Fake, RandomIds, Fixed, ManualClock](jobs^, ManualClock(), ctx^)
+)
+var gateway = Gateway[Fake, RandomIds, Fixed, ManualClock](service^)
+
+var ci = identify(clients(), String(TOKEN_CI).as_bytes())
+var spec = String(
+    '{"spec":{"jobId":"j1","image":"team/app@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",'
+    + '"command":"run","needs":{"cpuMillis":"1500","memoryBytes":"1073741824"},"wallLimitSeconds":600}}'
+)
+var submitted = gateway.answer_as(ci, "POST", "/v1/jobs", "", List[UInt8](spec.as_bytes()))
+assert_equal(Int(submitted.status), 201)
+var read = gateway.answer_as(ci, "GET", "/v1/jobs/j1", "", List[UInt8]())
+assert_equal(Int(read.status), 200)
+```
+
 ## Differences from the Rust crate
 
 - The proto3 JSON mapping is komira's `proto_codec`, not prost-reflect's. `decodes` in `routes.mojo` asks it whether a

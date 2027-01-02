@@ -56,6 +56,55 @@ assert_equal(len(served_calls()), SERVED_CALL_COUNT)
 assert_equal(rpc_of(String(SERVICE_PATH) + "GetJob").value(), "GetJob")
 ```
 
+## The gRPC binding
+
+`JobGrpc` over a service: a call that presents no client's token is UNAUTHENTICATED with an empty message, and a
+client's call is made as that client (here a read of a job that does not exist, NOT_FOUND `unknown-job`).
+
+<!-- mojo-hidden from std.testing import assert_equal -->
+```mojo
+from std.memory import ArcPointer
+from clock import ManualClock
+from connect import grpc_encode_unary
+from http_core.codec.h2.hpack import HpackHeader
+from http_core.transport.grpc_metadata import GrpcMetadata
+from proto_codec import encode_proto
+from js_jobs import JobStore, RandomIds
+from js_proto.service import GetJobRequest
+from js_state import Fake, Flaw
+from js_job_service.dispatch import SERVICE_PATH
+from js_job_service.grpc import JobGrpc
+from js_job_service.service import JobService
+from js_job_service.submit import SubmitCtx
+from js_job_service.testing import CEILING_NS, START_NS, TOKEN_CI, Fixed, clients
+
+var store = ArcPointer[Fake](Fake.with_flaw(ManualClock(START_NS), Flaw.NONE))
+var jobs = ArcPointer[JobStore[Fake, RandomIds]](JobStore[Fake, RandomIds].new(store.copy(), RandomIds()))
+var ctx = Optional[SubmitCtx[Fixed]](SubmitCtx[Fixed](CEILING_NS, Fixed(True)))
+var service = ArcPointer[JobService[Fake, RandomIds, Fixed, ManualClock]](
+    JobService[Fake, RandomIds, Fixed, ManualClock](jobs^, ManualClock(), ctx^)
+)
+var grpc = JobGrpc[Fake, RandomIds, Fixed, ManualClock, ManualClock](service^, clients(), ManualClock())
+
+var message = encode_proto(GetJobRequest(job_id="j1"))
+var body = grpc_encode_unary(Span(message))
+var anonymous = List[HpackHeader]()
+anonymous.append(HpackHeader(String("content-type"), String("application/grpc")))
+var refused = grpc.dispatch_grpc(
+    String(SERVICE_PATH) + "GetJob", String("application/grpc"), GrpcMetadata.from_request_headers(anonymous), body.copy()
+)
+assert_equal(Int(refused.grpc_status), 16)
+assert_equal(refused.grpc_message, "")
+
+var client = anonymous.copy()
+client.append(HpackHeader(String("authorization"), "Bearer " + String(TOKEN_CI)))
+var read = grpc.dispatch_grpc(
+    String(SERVICE_PATH) + "GetJob", String("application/grpc"), GrpcMetadata.from_request_headers(client), body^
+)
+assert_equal(Int(read.grpc_status), 5)
+assert_equal(read.grpc_message, "unknown-job")
+```
+
 ## The line of a call
 
 <!-- mojo-hidden from std.testing import assert_equal -->

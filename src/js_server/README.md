@@ -183,6 +183,62 @@ def main() raises:
     assert_equal(server.drain(ManualClock()), 0)
 ```
 
+## A start over a store the job tables share
+
+`Server.over_shared` starts the lanes over a store the job tables hold too: the store lane's calls and theirs go to
+the one store, and the lane has the sessions it was given. The task, store-call and lane-work types do nothing, as
+above.
+
+```mojo module
+from std.memory import ArcPointer
+from std.testing import assert_equal
+from async_rt.runtime.io_lane import IoWork
+from async_rt.work_stealing.step_io import StepIo
+from async_rt.work_stealing.task_cell import StealableTask, TaskStep
+from clock import ManualClock
+from js_config.config import Limits
+from js_server.server import Server
+from js_state import Fake, Flaw, Store
+from js_store.lane import StoreCall
+
+
+struct Request(StealableTask):
+    comptime Output = Int
+
+    def __init__(out self):
+        pass
+
+    def step(mut self, mut io: StepIo) -> TaskStep[Int]:
+        return TaskStep[Int].done(0)
+
+    def __deinit__(deinit self):
+        pass
+
+
+struct Call(StoreCall):
+    def __init__(out self):
+        pass
+
+    def call[S: Store](mut self, store: S) raises:
+        pass
+
+
+struct Work(IoWork):
+    def __init__(out self):
+        pass
+
+    def run(mut self) raises:
+        pass
+
+
+def main() raises:
+    var shared = ArcPointer[Fake](Fake.with_flaw(ManualClock(), Flaw.NONE))
+    var server = Server[Request, Fake, Call, Work].over_shared(Limits.default(), shared, 8, Optional[Int](2))
+    assert_equal(server.sizes().store, 8)
+    assert_equal(server.start_line("1.2.3"), "js-lease-server: starting 1.2.3: workers 2, store 8, listen 1, pass 1")
+    assert_equal(server.drain(ManualClock()), 0)
+```
+
 ## A drain refuses new requests and waits for the running ones
 
 <!-- mojo-hidden from std.testing import assert_equal, assert_false, assert_true -->
