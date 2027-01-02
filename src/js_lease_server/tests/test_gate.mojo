@@ -7,10 +7,9 @@ from std.testing import assert_equal, assert_false, assert_true
 
 from js_config.numbers import LogLevel
 from js_server_update_hook.verb import StringOutput
-
 from js_lease_server.gate import Gate, Phase, phase_reply, sizes_reply
 from js_lease_server.log import log, shown
-from js_lease_server.signals import ScriptedSignals, SignalSource, SystemSignals
+from js_lease_server.signals import ScriptedSignals, SystemSignals
 
 
 def test_each_phase_has_its_status_and_body() raises:

@@ -9,8 +9,6 @@
 from std.testing import assert_equal
 
 from js_config.program import configure
-from js_config.refusal import StartupError
-
 from js_lease_server.refuse import refuse_unserved, refuse_verb
 from js_lease_server.testing import MemoryFiles, start_args
 

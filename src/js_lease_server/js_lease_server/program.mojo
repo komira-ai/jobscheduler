@@ -13,7 +13,9 @@
 #      status 0, a refusal to standard error with status 2;
 #   4. `refuse_unserved` refuses what this program does not serve, by name;
 #   5. the signal handlers are installed, the warnings of the configuration are
-#      logged, and `serve` binds the listeners and serves until a stop.
+#      logged, and the server serves until a stop: with the job service
+#      (`--job-listen`) `serve_with_jobs` (jobs.mojo), else `serve`, which
+#      binds the readiness, health and metrics listeners.
 #
 # Exit status: 0 an orderly stop, `--help` and `--version`; 2 a refusal; 1 a
 # failure while serving. A refusal writes `js-lease-server: <text>` to
@@ -23,11 +25,9 @@
 from std.sys import argv, exit
 
 from clock import Clock
-
 from js_config.config import ServerConfig
 from js_config.numbers import LogLevel
-from js_config.program import Refused, configure
-from js_config.refusal import StartupError
+from js_config.program import configure
 from js_config.secret import HostFiles, SecretFiles
 from js_server_update_hook.verb import FdOutput, Output, is_verb, run_machine
 from js_state import SystemClock

@@ -23,14 +23,12 @@
 # there is no tick loop, no store and no job port (see refuse.mojo).
 # =============================================================================
 
-from clock import Clock, MonotonicClock
-
+from clock import Clock
 from js_config.address import SocketAddr
 from js_config.config import Limits, ServerConfig
 from js_config.numbers import LogLevel
 from http_server.dispatch import RequestDispatcher
 from js_config.refusal import StartupError
-from js_registry import HostView
 from js_server_metrics import Build, Process, Recorder
 from js_server_update_hook.verb import Output
 

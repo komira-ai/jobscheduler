@@ -15,15 +15,12 @@ from std.testing import assert_equal, assert_true
 
 from clock import ManualClock
 from http_core.codec.types import HttpResponse
-from js_agent_service.refused import Reply
 from js_agent_service.routes import Request
 from js_jobs import JobStore, RandomIds
 from js_state import Fake, Flaw
-
 from js_job_service.service import JobService
 from js_job_service.submit import SubmitCtx
 from js_job_service.testing import CEILING_NS, START_NS, TOKEN_CI, Fixed, clients
-
 from js_lease_server.job_routes import GatewayRoutes, header_lines, reply_of
 
 comptime _Service = JobService[Fake, RandomIds, Fixed, ManualClock]

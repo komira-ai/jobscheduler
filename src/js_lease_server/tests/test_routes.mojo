@@ -13,16 +13,14 @@
 #   * a drain ends an idle connection and returns when none is left.
 # =============================================================================
 
-from std.testing import assert_equal, assert_false, assert_true
+from std.testing import assert_equal, assert_true
 
 from clock import ManualClock
 from http_server.dispatch import RequestDispatcher
-
 from js_config.address import SocketAddr
 from js_config.config import Limits
 from js_server_metrics import Build, Process, Recorder
 from js_server_metrics.testing import known_procfs
-
 from js_lease_server.gate import Gate, Phase
 from js_lease_server.plain_port import PlainPort
 from js_lease_server.routes import ListenRoutes, MetricsRoutes, ReadyRoutes

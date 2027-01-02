@@ -49,9 +49,19 @@ struct _Serve[D: CtxRequestDispatcher, G: GrpcDispatch & GrpcStreamDispatch, C: 
         self.step_us = step_us
 
     def run(mut self) raises:
+        """Steps the port until told to stop, then drains it. A step that
+        raises ends the stepping: the port is drained all the same, and the
+        step's error is raised after the drain, for `stop` to raise."""
+        var failure = Optional[String]()
         while self.stop[].load() == Int32(0):
-            _ = self.port.step(self.step_us)
+            try:
+                _ = self.port.step(self.step_us)
+            except e:
+                failure = String(e)
+                break
         _ = self.port.drain(self.clock, self.step_us)
+        if failure:
+            raise Error("the job port: " + failure.value())
 
 
 struct JobThread[D: CtxRequestDispatcher, G: GrpcDispatch & GrpcStreamDispatch, C: Clock & Copyable](Movable):

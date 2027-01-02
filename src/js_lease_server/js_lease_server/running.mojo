@@ -15,15 +15,15 @@
 # the poller on the Pass lane's thread, and the callbacks on their delivery
 # threads.
 #
-# Differences from the Rust code: the job port's thread serves one request at
-# a time, and the plain `--listen` one request at a time on the caller's
-# thread, where Rust serves each connection on a task of its own; a tick that is
-# still running when the next is due is not doubled up (the next waits for
-# it), as Rust's interval ticker skips a missed tick.
+# Differences from the Rust code: komira never clears its SIGHUP flag, so the
+# certificate is read again on the first SIGHUP only; the job port's thread
+# serves one request at a time, and the plain `--listen` one request at a
+# time on the caller's thread, where Rust serves each connection on a task of
+# its own; a tick that is still running when the next is due is not doubled
+# up (the next waits for it), as Rust's interval ticker skips a missed tick.
 # =============================================================================
 
 from std.memory import ArcPointer
-
 from std.pathlib import Path
 
 from async_rt.runtime.fixed_lane import LaneCall
@@ -31,7 +31,6 @@ from async_rt.work_stealing.step_io import StepIo
 from async_rt.work_stealing.task_cell import StealableTask, TaskStep
 from clock import Clock
 from http_server.dispatch import RequestDispatcher
-from http_server.server import HttpServerConfig
 from js_agent_service.listener import AgentListener
 from http_client import TlsTrust
 from js_callback import AddressRule, IpAddr
@@ -44,7 +43,7 @@ from js_job_service.grpc import JobGrpc
 from js_job_service.service import JobService
 from js_job_service.submit import SubmitCtx
 from js_jobs import JobStore, RandomIds
-from js_jobs._log import LogField, LogLevel as SinkLevel, LogSink
+from js_jobs._log import LogSink
 from js_placer.log import PlaceLog
 from js_placer.placer import SchedPlacer
 from js_registry import OsSessions, Registry
@@ -292,8 +291,14 @@ struct Running[S: Store, C: Clock & Copyable](Movable):
         while clock.now_ns() - begun < hold:
             self.step()
             self.tick_if_due(clock)
+        # A job port whose thread failed is still drained by it; its error
+        # is raised once the rest of the drain is done.
+        var failure = Optional[String]()
         if self.job:
-            self.job.value().stop()
+            try:
+                self.job.value().stop()
+            except e:
+                failure = String(e)
         if self.job_tls:
             self.job_tls.value().stop()
         if self.plain:
@@ -313,6 +318,8 @@ struct Running[S: Store, C: Clock & Copyable](Movable):
         if self.ready:
             _ = self.ready.value().drain(clock, STEP_US)
         _ = self.lanes.drain(clock)
+        if failure:
+            raise Error(failure.value())
 
 
 def _bound_plain[
@@ -608,6 +615,16 @@ def run_server[
             if signals.hangup_seen() and not hung_up:
                 hung_up = True
                 running.reload(config, err)
+    except failure:
+        # Serving failed: the drain still stops the threads the server
+        # started, and the exit says it failed.
+        err.put("js-lease-server: " + String(failure) + "\n")
+        try:
+            running.drain(config, clock, err)
+        except also:
+            err.put("js-lease-server: " + String(also) + "\n")
+        return 1
+    try:
         running.drain(config, clock, err)
     except failure:
         err.put("js-lease-server: " + String(failure) + "\n")

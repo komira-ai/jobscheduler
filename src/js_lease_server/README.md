@@ -73,6 +73,7 @@ yet; the Rust release of js-lease-server serves it` with status 2, and stdout st
 | `serve` | the server without the job service: `start` binds the listeners; `serve` runs the loop and the drain |
 | `signals` | `SignalSource`, `SystemSignals`, `ScriptedSignals` |
 | `testing` | the in-memory files, the scripted hook and the loopback client of the tests |
+| `version` | `VERSION`, what `--version` prints |
 
 ## Example
 
