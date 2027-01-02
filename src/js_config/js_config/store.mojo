@@ -12,18 +12,21 @@
 #
 # No refusal repeats the file's content: a connection URL carries a password.
 #
-# What the port does differently from Rust: this release serves the SQLite
-# store only. A line of either Postgres scheme is refused by name (`--store`
-# or `server.store`: `a postgres:// store is not served by this release yet;
-# ...`), after the file has been read and found to be one line; the reader of
-# the URL is js_state's, a later step. The clock Rust's setting can carry (a
-# simulation's) is not ported. `hook_store_target` is the update hook's reading
-# of the same line (`sqlite:` accepted, a Postgres line returned as text, for the
-# hook's package to parse with js_state).
+# What the port does differently from Rust: the clock Rust's setting can carry
+# (a simulation's) is not ported. A Postgres line is read here by js_state's
+# `PostgresConfig.parse` (the server layer builds on the runtime layer) and
+# given the application name `js-lease-server`, as Rust does; a URL that does
+# not parse is refused at configuration time by kind (`the connection URL does
+# not parse`), never by the parser's text, and the setting never prints the
+# URL. `hook_store_target` is the update hook's reading of the same line
+# (`sqlite:` accepted, a Postgres line returned as text, for the hook's
+# package to parse with js_state).
 # =============================================================================
 
-from js_config.refusal import StartupError, not_served
+from js_config.refusal import StartupError
 from js_config.secret import SecretFiles, is_utf8
+from js_state.postgres import PostgresConfig
+from js_state.postgres.config import ConfigError
 
 comptime ONE_LINE: StaticString = "must hold one line: postgres://..., postgresql://... or sqlite:<absolute path>"
 """What the file must hold, said by every refusal of its shape."""
@@ -31,19 +34,54 @@ comptime ONE_LINE: StaticString = "must hold one line: postgres://..., postgresq
 comptime _SQLITE_FOR = "SQLite is for tests and single-node development"
 
 
-@fieldwise_init
+comptime APPLICATION_NAME: StaticString = "js-lease-server"
+"""The name the server gives its Postgres connections, as `pg_stat_activity`
+shows it."""
+
+
 struct StoreSetting(Copyable, Movable, Equatable):
-    """The store the setting names: a SQLite file, the only store this
-    release takes."""
+    """The store the setting names: a SQLite file, or a Postgres database
+    with the application name `js-lease-server`. It prints nothing (it has no
+    `Writable`): a Postgres URL carries a password."""
 
     var sqlite_path: String
-    """The absolute path of the SQLite file."""
+    """The absolute path of the SQLite file; empty for a Postgres store."""
+    var postgres: Optional[PostgresConfig]
+    """The Postgres connection, parsed and named `js-lease-server`; none for
+    a SQLite store."""
+
+    def __init__(out self, var sqlite_path: String):
+        """A SQLite store at the absolute path `sqlite_path`."""
+        self.sqlite_path = sqlite_path^
+        self.postgres = Optional[PostgresConfig]()
+
+    def __init__(out self, *, var postgres: PostgresConfig):
+        """A Postgres store with the connection `postgres`."""
+        self.sqlite_path = String()
+        self.postgres = Optional[PostgresConfig](postgres^)
+
+    def is_postgres(self) -> Bool:
+        """Whether the store is Postgres (else a SQLite file)."""
+        return Bool(self.postgres)
 
     def __eq__(self, other: Self) -> Bool:
-        return self.sqlite_path == other.sqlite_path
+        if self.is_postgres() != other.is_postgres():
+            return False
+        if not self.is_postgres():
+            return self.sqlite_path == other.sqlite_path
+        ref a = self.postgres.value()
+        ref b = other.postgres.value()
+        return (
+            a.host() == b.host()
+            and a.port() == b.port()
+            and a.user() == b.user()
+            and a.dbname() == b.dbname()
+            and a.schema() == b.schema()
+            and a.application_name() == b.application_name()
+        )
 
     def __ne__(self, other: Self) -> Bool:
-        return self.sqlite_path != other.sqlite_path
+        return not (self == other)
 
 
 def _refuse(from_flags: Bool, reason: String) -> StartupError:
@@ -51,13 +89,6 @@ def _refuse(from_flags: Bool, reason: String) -> StartupError:
     if from_flags:
         return StartupError.new("--store", reason)
     return StartupError.at("server.store", reason)
-
-
-def _name(from_flags: Bool) -> String:
-    """What a refusal calls the setting."""
-    if from_flags:
-        return String("--store")
-    return String("server.store")
 
 
 def _lines(bytes: List[UInt8]) -> List[String]:
@@ -110,6 +141,24 @@ def _sqlite_file(
     return file^
 
 
+def _postgres(
+    line: String, path: String, from_flags: Bool
+) raises StartupError -> StoreSetting:
+    """The Postgres store a `postgres://` or `postgresql://` line names, named
+    `js-lease-server`. A URL that does not parse is refused by kind, without
+    any part of it."""
+    try:
+        var config = PostgresConfig.parse(line)
+        return StoreSetting(
+            postgres=config^.with_application_name(String(APPLICATION_NAME))
+        )
+    except e:
+        var why = String("the connection URL does not parse")
+        if not e.is_invalid():
+            why = String(e)
+        raise _refuse(from_flags, path + ": " + why)
+
+
 def _parse(
     bytes: List[UInt8], path: String, allow_sqlite: Bool, from_flags: Bool
 ) raises StartupError -> StoreSetting:
@@ -132,7 +181,7 @@ def _parse(
             )
         return StoreSetting(_sqlite_file(line, path, from_flags))
     if line.startswith("postgres://") or line.startswith("postgresql://"):
-        raise not_served(_name(from_flags), "a postgres:// store")
+        return _postgres(line, path, from_flags)
     raise _refuse(from_flags, path + " " + String(ONE_LINE))
 
 
