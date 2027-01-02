@@ -21,6 +21,12 @@ pub fn take() -> PassWork {
     WORK.with(|work| std::mem::take(&mut *work.borrow_mut()))
 }
 
+/// Now, the start of a phase of a pass that [`timed`] ends: the one clock read of the pass's work,
+/// which only times it and decides nothing.
+pub(crate) fn started() -> Instant {
+    Instant::now()
+}
+
 /// Counts one run of `phase` on this thread, and adds the time since `since` to its time.
 pub(crate) fn timed(phase: &'static str, since: Instant) {
     let nanos = u64::try_from(since.elapsed().as_nanos()).unwrap_or(u64::MAX);

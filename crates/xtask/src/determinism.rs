@@ -920,6 +920,13 @@ pub const ALLOWED: &[Allowed] = &[
         reason: "session secrets, which a cell run draws; the agents only echo them and no trace line or decision holds one",
     },
     Allowed {
+        file: "crates/js-sched-placer/src/pass_work.rs",
+        item: "started",
+        token: Token::InstantNow,
+        sites: 1,
+        reason: "the start of a timed phase of a placement pass, built only for tests and the test-support feature; the time is added to the pass's work table, which the placement replay prints, and the placer never reads it",
+    },
+    Allowed {
         file: "crates/js-state/src/clock.rs",
         item: "SystemClock::now",
         token: Token::SystemTimeNow,

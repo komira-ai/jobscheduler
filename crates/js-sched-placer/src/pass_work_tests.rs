@@ -141,10 +141,11 @@ fn the_curve_readings_of_a_pass_do_not_grow_with_the_runs_waiting_in_a_class() {
 fn a_timed_phase_has_a_time_and_a_count_of_items_has_none() {
     let _ = super::take();
     let out = timed!("phase", 7);
-    timed!("phase"; ());
+    let mut ran = 0;
+    timed!("phase"; ran += 1);
     counted!("items", 5);
     let work = super::take();
-    assert_eq!(out, 7);
+    assert_eq!((out, ran), (7, 1));
     assert_eq!(count(&work, "phase"), 2);
     assert!(work.nanos.contains_key("phase"));
     assert_eq!(count(&work, "items"), 5);

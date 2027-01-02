@@ -21,14 +21,14 @@
 macro_rules! timed {
     ($phase:expr; $body:expr) => {{
         #[cfg(any(test, feature = "test-support"))]
-        let since = std::time::Instant::now();
+        let since = crate::pass_work::started();
         $body;
         #[cfg(any(test, feature = "test-support"))]
         crate::pass_work::timed($phase, since);
     }};
     ($phase:expr, $body:expr) => {{
         #[cfg(any(test, feature = "test-support"))]
-        let since = std::time::Instant::now();
+        let since = crate::pass_work::started();
         let out = $body;
         #[cfg(any(test, feature = "test-support"))]
         crate::pass_work::timed($phase, since);
@@ -41,7 +41,7 @@ macro_rules! timed {
 macro_rules! begun {
     ($since:ident) => {
         #[cfg(any(test, feature = "test-support"))]
-        let $since = std::time::Instant::now();
+        let $since = crate::pass_work::started();
     };
 }
 
