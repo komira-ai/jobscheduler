@@ -1,0 +1,134 @@
+# =============================================================================
+# test_agent_wire.mojo: a host and the built program over the wire, on the
+# program's TLS agent listener (`--tls-cert`, `--tls-key`,
+# `--agent-client-ca`), as the Rust server's tests drive it
+# (crates/js-lease-server/tests/server/agents_support.rs, jobs_support.rs,
+# auth.rs).
+#
+# The host is a plain HTTPS client presenting a certificate of the test host
+# CA (`js_server.testing.HostCa`), which the program admits by its
+# `--agent-client-ca`; the program serves komira's `localhost` certificate.
+# With a certificate, the job port is TLS too (as in the Rust server): its
+# line says `tls=true`, and the job is submitted to the gateway there over
+# `https://127.0.0.1:<port>`, trusting the root that signed the certificate.
+# =============================================================================
+
+from std.testing import assert_equal, assert_true
+
+from http_core.codec.types import HttpMethod
+
+from js_server_wire.agent import Certs, HostSession, hello_json, starts
+from js_server_wire.calls import AgentCaller
+from js_server_wire.running import LINE_POLLS, Running, port_of, value_after
+from js_server_wire.setup import PROGRAM, files, job_args, joined, scratch, staged, tls_args
+
+comptime _JOB = '{"spec":{"jobId":"wire-job","image":"team/app@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","command":"run","needs":{"cpuMillis":"1500","memoryBytes":"1073741824"},"wallLimitSeconds":"600"}}'
+comptime _RELOADED = "tls reloaded: the renewed certificate is served from the next handshake"
+
+
+struct _Started(Movable):
+    var running: Running
+    var agent_port: UInt16
+    var job_port: UInt16
+    var certs: Certs
+
+    def __init__(out self, var running: Running, agent_port: UInt16, job_port: UInt16, var certs: Certs):
+        self.running = running^
+        self.agent_port = agent_port
+        self.job_port = job_port
+        self.certs = certs^
+
+
+def _start(name: String) raises -> _Started:
+    """The program with the job service on and its agent listener on TLS,
+    admitting the hosts of a new test CA."""
+    var dir = scratch(name)
+    files(dir)
+    var certs = Certs(dir)
+    var args = joined(job_args(dir, "1h"), tls_args(dir, certs.ca()))
+    var running = Running.start(staged(String(PROGRAM)), args)
+    var listening = running.stdout_line("listening on ")
+    var agent_port = port_of(String(listening[byte = "listening on ".byte_length() :]))
+    var said = running.stderr_line("listening for the job service")
+    assert_equal(value_after(said, "tls="), "true", said)
+    var job_port = port_of(value_after(said, "addr="))
+    return _Started(running^, agent_port, job_port, certs^)
+
+
+def _stop(mut started: _Started) raises:
+    started.running.terminate()
+    var exit = started.running.wait()
+    assert_equal(Int(exit.exit_code), 0, started.running.stderr)
+
+
+def test_a_host_is_welcomed_heard_and_given_the_job_placed_on_it() raises:
+    """`farm-1`, by its certificate, says hello (200, a session) and beats
+    (200, no start); a job submitted through the gateway on the TLS job port
+    is then placed on it
+    by the program's pass, and a heartbeat's reply carries the job's start."""
+    var started = _start("agent_wire_job")
+    var host = AgentCaller(started.agent_port, started.certs.of("farm_1"))
+    var welcomed = host.post("/v1/agent/hello", hello_json("farm-1"))
+    assert_equal(welcomed.status, 200, welcomed.body)
+    var session = HostSession.of("farm-1", welcomed.body)
+    var first = host.post("/v1/agent/heartbeat", session.beat())
+    assert_equal(first.status, 200, first.body)
+    assert_equal(len(starts(first.body)), 0, first.body)
+    var jobs = AgentCaller.job_port(started.job_port)
+    var submitted = jobs.send(HttpMethod.post(), "/v1/jobs", String(_JOB), True)
+    assert_true(submitted.status == 200 or submitted.status == 201, submitted.body)
+    var given = List[String]()
+    for _ in range(LINE_POLLS):
+        var beat = host.post("/v1/agent/heartbeat", session.beat())
+        assert_equal(beat.status, 200, beat.body)
+        given = starts(beat.body)
+        if len(given) > 0:
+            break
+    assert_equal(len(given), 1, "a heartbeat's reply carries the job's start")
+    assert_equal(given[0], "wire-job")
+    _stop(started)
+
+
+def test_a_host_without_a_certificate_or_with_anothers_is_refused() raises:
+    """No certificate: 401 `host-certificate-required`. `farm-2`'s
+    certificate saying hello as `farm-1`: 403 `certificate-host-mismatch`.
+    A certificate of the wrong shape, though it chains to the CA, gets no
+    answer."""
+    var started = _start("agent_wire_refused")
+    var bare = AgentCaller(started.agent_port, None)
+    var none = bare.post("/v1/agent/hello", hello_json("farm-1"))
+    assert_equal(none.status, 401)
+    assert_equal(none.body, '{"error":"host-certificate-required"}')
+    var other = AgentCaller(started.agent_port, started.certs.of("farm_2"))
+    var mismatch = other.post("/v1/agent/hello", hello_json("farm-1"))
+    assert_equal(mismatch.status, 403)
+    assert_equal(mismatch.body, '{"error":"certificate-host-mismatch"}')
+    for shape in ["authority", "server_too", "no_usage", "two_names", "no_name", "bad_id"]:
+        var answered = True
+        try:
+            var wrong = AgentCaller(started.agent_port, started.certs.of(String(shape)))
+            _ = wrong.post("/v1/agent/hello", hello_json("farm-1"))
+        except:
+            answered = False
+        assert_true(not answered, String(shape))
+    _stop(started)
+
+
+def test_sighup_serves_the_certificate_read_again() raises:
+    """SIGHUP to a program on TLS: it reads its certificate and key again and
+    says so in the Rust server's words; a host is still welcomed after it."""
+    var started = _start("agent_wire_reload")
+    started.running.hang_up()
+    var said = started.running.stderr_line("tls reload")
+    assert_true(_RELOADED in said, said)
+    var host = AgentCaller(started.agent_port, started.certs.of("farm_1"))
+    var welcomed = host.post("/v1/agent/hello", hello_json("farm-1"))
+    assert_equal(welcomed.status, 200, welcomed.body)
+    _stop(started)
+
+
+def main() raises:
+    test_a_host_is_welcomed_heard_and_given_the_job_placed_on_it()
+    test_a_host_without_a_certificate_or_with_anothers_is_refused()
+    test_sighup_serves_the_certificate_read_again()
+    print("test_agent_wire: PASS")
