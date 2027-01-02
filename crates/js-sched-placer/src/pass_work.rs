@@ -2,8 +2,9 @@
 //! many times each phase of a pass ran and the items of work it did (class curves read, hosts
 //! offered), and the time each took. The placement replay prints it as its breakdown of a pass
 //! (`crates/js-cpu-replay/tests/placement`), and the tests of the pass's work hold its counts,
-//! which a fixed input makes the same on every run. Only the `test-support` feature keeps it; a
-//! pass runs on the thread that called it, so the work a thread took is the work of its passes.
+//! which a fixed input makes the same on every run. Only the crate's tests and the `test-support`
+//! feature keep it; nothing asserts its times, which are printed only. A pass runs on the thread
+//! that called it, so the work a thread took is the work of its passes.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;

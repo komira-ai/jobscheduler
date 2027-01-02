@@ -54,10 +54,10 @@ pub(super) struct Walker {
     /// left it at 0 is charged by its class's curve or the flat figure for the first 62 s.
     pub(super) cpu_named: bool,
     /// What the job is predicted to hold of memory from its start, in bytes, as a host's memory sum
-    /// reads it ([`super::Engine::queued_memory`]): its class's, target class's or kind's curve at
-    /// age 0, its flat figure for its life when none of them has one, or its booking for its life
-    /// when it named its memory. Nothing under `--placement-curves off`, which judges no memory by
-    /// curve.
+    /// reads it ([`super::Engine::queued_memory_by`]): its class's, target class's or kind's curve
+    /// at age 0, its flat figure for its life when none of them has one, or its booking for its
+    /// life when it named its memory. Nothing under `--placement-curves off`, which judges no
+    /// memory by curve.
     pub(super) memory: JobCurve,
     /// Its class's name, for the curve mode's lines, under `--placement-curves shadow` and
     /// `on`; `None` under `off`.

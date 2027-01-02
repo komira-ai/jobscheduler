@@ -156,15 +156,18 @@ impl CurveCache {
 
     /// The curve of `resource` read for the class `key`, when one was read and the class has it.
     fn get(&self, key: &Key, resource: Resource) -> Option<&ClassCurve> {
-        let curves = self.curves.get(&resource)?;
-        curves.get(key).and_then(Option::as_deref)
+        let curves = self.curves.get(&resource);
+        curves
+            .and_then(|curves| curves.get(key))
+            .and_then(Option::as_deref)
     }
 }
 
 impl JobSizes {
     /// What the class of a job whose keys are `keys`, `age_ms` old at `now`, says of its `resource`
     /// ([`Ahead`]); `None` while no host's bounds are known. `cache` holds the curves read so far
-    /// at `now`.
+    /// at `now`, and what this answered for the same keys at the same age: the jobs of one class
+    /// are read once.
     ///
     /// A CPU curve is the first of its own class's, its target class's, its target kind class's and
     /// (under [`KindCurves::On`]) its kind's that has kept a CPU run, read at `age_ms`: a job that
