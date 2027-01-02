@@ -151,17 +151,24 @@ def _reason(status: Int) -> StaticString:
     return "Error"
 
 
+def _names(headers: String, name: String) -> Bool:
+    """Whether the header lines `headers` (each ending `\\r\\n`) hold one
+    named `name`, in the case it is written in."""
+    return headers.startswith(name + ":") or ("\r\n" + name + ":") in headers
+
+
 def answer_text(reply: Reply, close: Bool) -> String:
-    """The HTTP/1.1 answer of `reply`: its status line, `Content-Type` when it
-    has a body, `Content-Length`, its headers, `Allow: POST` on a 405 whose
+    """The HTTP/1.1 answer of `reply`: its status line, `Content-Type:
+    application/json` when it has a body and its headers name no type of
+    their own, `Content-Length`, its headers, `Allow: POST` on a 405 whose
     headers name no `Allow` of their own, and `Connection: close` when
     `close`."""
     var text = "HTTP/1.1 " + String(reply.status) + " " + String(_reason(reply.status)) + "\r\n"
-    if reply.body.byte_length() > 0:
+    if reply.body.byte_length() > 0 and not _names(reply.headers, "Content-Type"):
         text += "Content-Type: application/json\r\n"
     text += "Content-Length: " + String(reply.body.byte_length()) + "\r\n"
     text += reply.headers
-    if reply.status == 405 and not reply.headers.startswith("Allow:") and "\r\nAllow:" not in reply.headers:
+    if reply.status == 405 and not _names(reply.headers, "Allow"):
         text += "Allow: POST\r\n"
     if close:
         text += "Connection: close\r\n"

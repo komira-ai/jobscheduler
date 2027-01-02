@@ -849,9 +849,10 @@ def test_a_head_the_listener_does_not_serve() raises:
 
 
 def test_the_answer_text() raises:
-    """An answer with a body names its type and length; a 405 says what it
-    allows, unless its headers already do (first or after another); a closing
-    one says so; an unknown method is named `OTHER`."""
+    """An answer with a body names its type (JSON, unless its headers name
+    one) and length; a 405 says what it allows, unless its headers already do
+    (first or after another); a closing one says so; an unknown method is
+    named `OTHER`."""
     var json = answer_text(Reply(200, "Pragma: no-cache\r\n", "{}"), False)
     assert_equal(
         json,
@@ -860,6 +861,10 @@ def test_the_answer_text() raises:
     assert_equal(
         answer_text(Reply.empty(405), True),
         "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nAllow: POST\r\nConnection: close\r\n\r\n",
+    )
+    assert_equal(
+        answer_text(Reply(200, "Content-Type: text/plain\r\n", "ok"), False),
+        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Type: text/plain\r\n\r\nok",
     )
     assert_equal(
         answer_text(Reply(405, "Allow: GET\r\n", String()), False),
