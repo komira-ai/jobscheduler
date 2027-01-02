@@ -1,33 +1,39 @@
 # =============================================================================
-# js_server/port.mojo -- the job port: komira's HTTP/1.1 server in front of the
-# JSON gateway of the job service
+# js_server/port.mojo -- the job port: komira's HTTP server in front of the
+# JSON gateway and the gRPC binding of the job service
 # =============================================================================
 #
 # The job service's listener of the Rust server (crates/js-lease-server/src/
 # listener.rs, `serve_both`, with the layers `job_api::gateway_over` puts on
-# the job port: the bearer layer over the gateway). Here the port is komira's
-# `HttpServer` on the job listener's address, stepped by the caller one poll
-# at a time (komira's server is a poll loop on one thread, not an accept task
-# and a task per connection), served by `serve_one_iteration_dispatch_chained`
-# with
+# the job port: the bearer layer over the gateway and over the gRPC service).
+# Here the port is komira's `HttpServer` on the job listener's address, stepped
+# by the caller one poll at a time (komira's server is a poll loop on one
+# thread, not an accept task and a task per connection), served by
+# `serve_one_iteration_dispatch_chained` with
 #
 #   * a `MiddlewareChain` with none of its built-in layers: the Rust layer
 #     stack of the job port holds the body limit (the gateway's), the bearer
 #     layer and nothing else, so no CORS, tracing or logging is added here (a
 #     raise that escapes the dispatcher is komira's sanitized 500);
-#   * the user slot the `Bearer` middleware of js_job_service: a request that
-#     presents no client's token is answered 401 with an empty body before the
-#     gateway sees it;
+#   * the user slot the `Bearer` middleware of js_job_service: an HTTP/1.1
+#     request that presents no client's token is answered 401 with an empty
+#     body before the gateway sees it;
 #   * the dispatcher `js_gateway.Gateway` (any `CtxRequestDispatcher` here, so
-#     the tests can watch what the port does).
+#     the tests can watch what the port does);
+#   * the gRPC dispatcher `G` (`js_job_service.grpc.JobGrpc` in the server; any
+#     `GrpcDispatch` and `GrpcStreamDispatch` here): komira's h2 serve loop
+#     runs no middleware chain, so `G` makes the bearer check itself, on the
+#     `authorization` metadata, and answers UNAUTHENTICATED.
 #
-# HTTP/1.1 only. `h2_prior_knowledge` stays off, which is the decision of
-# step J28: gRPC is not served until komira's gRPC seam carries the request's
-# metadata (the `authorization` header, for the bearer check) and the status
-# details, and an HTTP/2 request would only reach komira's canned answer of its
-# router, never the gateway nor the bearer check. The Rust `serve_both` speaks
-# HTTP/1.1 or HTTP/2 on one port; this port speaks HTTP/1.1, and its gRPC half
-# waits for the seam (it is never served without the bearer check).
+# One port serves both, as the Rust `serve_both` does: `h2_prior_knowledge` is
+# on, so a plaintext connection that starts with the HTTP/2 preface is served
+# as h2 (gRPC, to `G`) and any other as HTTP/1.1 (the bearer check and the
+# gateway). Not ported: the Rust port also serves the JSON gateway on h2
+# (an h2 request of a JSON content type reaches `G`, which refuses it), and
+# TLS (the port is plain until TLS is ported).
+#
+# Each gRPC call holds a place of the server's `Drain` while `G` answers it
+# (`CountedGrpc`), as each HTTP request does (`Counted`).
 #
 # The limits of the Rust listener map onto komira's `ConnectionLimits`
 # (`connection_limits`):
@@ -75,7 +81,13 @@ from async_rt.runtime.blocking_runtime import BlockingRuntime
 from async_rt.runtime.runtime_trait import Runtime
 from clock import Clock
 from http_core.codec.types import HttpRequest, HttpResponse
-from http_core.transport.grpc_emit import NoopGrpcDispatch
+from http_core.transport.grpc_emit import (
+    GrpcDispatch,
+    GrpcResponse,
+    GrpcStreamDispatch,
+    GrpcStreamResponse,
+)
+from http_core.transport.grpc_metadata import GrpcMetadata
 from http_server.conn_limits import ConnectionLimits
 from http_server.dispatch import CtxRequestDispatcher
 from http_server.middleware import MiddlewareChain, RequestContext
@@ -159,12 +171,72 @@ struct Counted[D: CtxRequestDispatcher](CtxRequestDispatcher):
         return response^
 
 
-struct JobPort[D: CtxRequestDispatcher, C: Clock](Movable):
-    """The job port: an HTTP/1.1 server on the job listener's address, with
-    the bearer check and the dispatcher `D` behind it, whose connection limits
-    are the server's `Limits` and whose time is read from `C`."""
+struct CountedGrpc[G: GrpcDispatch & GrpcStreamDispatch](
+    GrpcDispatch, GrpcStreamDispatch
+):
+    """A gRPC dispatcher that holds a place of a `Drain` for each call it
+    answers, from the moment it is handed the call until the answer is made,
+    as `Counted` does for an HTTP request. Its clock and its streaming kinds
+    are `G`'s."""
 
-    var _http: HttpServer[NoopGrpcDispatch, Self.C]
+    var inner: Self.G
+    """The dispatcher that answers."""
+    var requests: Drain
+    """The server's running requests (a copy shares its count)."""
+
+    def __init__(out self, var inner: Self.G, requests: Drain):
+        """Counts the calls of `inner` in `requests`."""
+        self.inner = inner^
+        self.requests = requests.copy()
+
+    def dispatch_grpc(
+        mut self,
+        path: String,
+        content_type: String,
+        metadata: GrpcMetadata,
+        request_body: List[UInt8],
+    ) -> GrpcResponse:
+        """Answers the unary call while it holds a place."""
+        var place = self.requests.admit()
+        var response = self.inner.dispatch_grpc(path, content_type, metadata, request_body)
+        _ = place^
+        return response^
+
+    def grpc_now_ns(self) -> UInt64:
+        """`G`'s clock."""
+        return self.inner.grpc_now_ns()
+
+    def dispatch_grpc_stream(
+        mut self,
+        path: String,
+        content_type: String,
+        kind: UInt8,
+        metadata: GrpcMetadata,
+        request_body: List[UInt8],
+    ) -> GrpcStreamResponse:
+        """Answers the streaming call while it holds a place."""
+        var place = self.requests.admit()
+        var response = self.inner.dispatch_grpc_stream(
+            path, content_type, kind, metadata, request_body
+        )
+        _ = place^
+        return response^
+
+    def grpc_stream_kind(self, path: String) -> UInt8:
+        """`G`'s kind of `path`."""
+        return self.inner.grpc_stream_kind(path)
+
+
+struct JobPort[
+    D: CtxRequestDispatcher, G: GrpcDispatch & GrpcStreamDispatch, C: Clock
+](Movable):
+    """The job port: a server on the job listener's address that serves
+    HTTP/1.1 (the bearer check and the dispatcher `D` behind it) and gRPC over
+    HTTP/2 with prior knowledge (`G`, which checks the bearer itself), whose
+    connection limits are the server's `Limits` and whose time is read from
+    `C`."""
+
+    var _http: HttpServer[CountedGrpc[Self.G], Self.C]
     var _chain: MiddlewareChain
     var _bearer: Bearer
     var _dispatch: Counted[Self.D]
@@ -177,20 +249,23 @@ struct JobPort[D: CtxRequestDispatcher, C: Clock](Movable):
         config: HttpServerConfig,
         var clients: Clients,
         var dispatcher: Self.D,
+        var grpc: Self.G,
         var clock: Self.C,
         requests: Drain,
     ) raises:
         """Binds the listener `config` names (its limits are replaced by
-        `limits`', and HTTP/2 is left off), and serves `dispatcher` behind the
-        bearer check of `clients`, counting each request in `requests`.
-        Raises what binding the listener raises."""
+        `limits`', and HTTP/2 with prior knowledge is turned on), and serves
+        HTTP/1.1 to `dispatcher` behind the bearer check of `clients` and
+        gRPC to `grpc`, counting each request and each call in `requests`.
+        `grpc` holds the clients its own check admits: the same `clients`, as
+        the caller gives both. Raises what binding the listener raises."""
         var served = config
-        served.h2_prior_knowledge = False
+        served.h2_prior_knowledge = True
         served.limits = connection_limits(limits)
-        self._http = HttpServer[NoopGrpcDispatch, Self.C](
+        self._http = HttpServer[CountedGrpc[Self.G], Self.C](
             config=served,
             router=Router(),
-            grpc=NoopGrpcDispatch(),
+            grpc=CountedGrpc[Self.G](grpc^, requests),
             clock=clock^,
         )
         self._chain = MiddlewareChain()

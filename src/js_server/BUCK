@@ -2,9 +2,10 @@ load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
 
 # The server's start, lanes, drain and job port, in Mojo (docs/design/mojo-jobscheduler.md, section 3.2, steps J26,
 # J27, J28 and J31): the workers of komira's work-stealing runtime (the CPUs the process may use, from host_probe), the
-# store lane of js_store, a Listen lane and a Pass lane of one thread each, the start line that names their sizes, the
+# store lane of js_store (absent for a server with no store), a Listen lane and a Pass lane of one thread each, the start line that names their sizes, the
 # drain that waits for the requests running when it begins and then for the ones it cut, the shape of a host
-# certificate, the job port: komira's HTTP/1.1 server with the bearer check and the JSON gateway behind it
+# certificate, the job port: komira's server with the bearer check and the JSON gateway behind it on HTTP/1.1 and the gRPC
+# binding of the job service on HTTP/2 with prior knowledge, on one port
 # (crates/js-lease-server/src/program.rs, drain.rs, host_cert.rs and listener.rs); step J31 adds the delivery of jobs'
 # completion callbacks (callbacks.rs) and the webhook sink of the alerts (alerts.rs), and step J29 the placement
 # poller, which runs the pass one at a time on the Pass lane (poller.rs); step J32 the text `GET /metrics` answers (the snapshot of
@@ -101,8 +102,11 @@ mojo_library(
         "komira//third_party/s2n-tls:s2n",
     ],
     # The failing store of the callback tests (Interfere) is js_jobs_suite's, with js_state_conformance beyond `deps`; the rig
-    # of the scrape's tests is js_server_passes'.
+    # of the scrape's tests is js_server_passes'; the gRPC calls of the port's wire test are js_client's (with
+    # js_job_surface beyond `deps`).
     test_deps = [
+        "//src/js_client:js_client",
+        "//src/js_job_surface:js_job_surface",
         "//src/js_jobs_suite:js_jobs_suite",
         "//src/js_server_passes:js_server_passes",
         "//src/js_state_conformance:js_state_conformance",

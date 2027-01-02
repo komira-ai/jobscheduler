@@ -16,10 +16,12 @@
 # Differences from the Rust code:
 #
 #   - The Rust layer answers a gRPC request `UNAUTHENTICATED` with an empty
-#     message and any other request 401. A request that reaches this
-#     middleware is an HTTP/1.1 request (komira's h2 requests do not go
-#     through the middleware chain, and its gRPC seam passes no request
-#     headers), so the answer is 401 for every request.
+#     message and any other request 401. This middleware is the HTTP/1.1
+#     half: komira's h2 requests do not go through the middleware chain, so it
+#     answers 401 for every request it sees; a gRPC request's check is
+#     `js_job_service.grpc` (the same `bearer` and `identify`, on the
+#     `authorization` metadata, answering UNAUTHENTICATED with an empty
+#     message).
 #   - The clients are the set the middleware was given: the reload of the
 #     clients (`LiveClients`, the tick) is not ported.
 # =============================================================================

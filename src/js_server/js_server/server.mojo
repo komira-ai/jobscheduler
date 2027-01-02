@@ -17,10 +17,14 @@
 #     each task and each queued pool job;
 #   * the store lane (js_store): one thread per session of the store. A call
 #     waits in its queue for a session; the queue is sized for a call of each
-#     task and of the two lanes below, and a call past it is refused by name;
+#     task and of the two lanes below, and a call past it is refused by name.
+#     A server with no store (the Rust server started with neither `--store`
+#     nor `--job-listen`, `Server.without_store`) has no such lane: its
+#     `store` slot is empty, reports 0 sessions, and refuses a call by name;
 #   * the Listen lane, of one thread, and the Pass lane, of one thread.
 #
-# No lane grows. `start_line` names their sizes as read back from the lanes.
+# No lane grows. `start_line` names their sizes as read back from the lanes
+# (`store 0` for a server with no store).
 #
 # The drain: `drain` refuses new requests, waits up to the drain timeout for
 # the ones running (`Limits.drain_timeout_ms`), then stops the runtime, which
@@ -42,7 +46,7 @@
 from clock import Clock
 from js_config.config import Limits
 from js_state import Store
-from js_store.lane import StoreCall, StoreLane
+from js_store.lane import STORE_LANE, StoreCall, StoreLane, StoreWait
 
 from async_rt.runtime.fixed_lane import FixedLane
 from async_rt.runtime.io_lane import IoWork
@@ -66,6 +70,42 @@ from js_server.lanes import (
 comptime _NS_PER_MS = UInt64(1_000_000)
 
 
+def _tasks(limits: Limits) -> Int:
+    """The tasks the runtime holds: one per connection and `SERVICE_TASKS`."""
+    return Int(limits.max_connections) + SERVICE_TASKS
+
+
+struct StoreSlot[S: Store, C: StoreCall](Movable):
+    """The server's store lane, or nothing for a server that has no store."""
+
+    var _lane: Optional[StoreLane[Self.S, Self.C]]
+
+    def __init__(out self):
+        """The slot of a server with no store."""
+        self._lane = None
+
+    def __init__(out self, var lane: StoreLane[Self.S, Self.C]):
+        """The slot that holds `lane`."""
+        self._lane = Optional[StoreLane[Self.S, Self.C]](lane^)
+
+    def present(self) -> Bool:
+        """True when the server has a store lane."""
+        return Bool(self._lane)
+
+    def sessions(self) -> Int:
+        """The lane's threads, one per session; 0 when there is no store."""
+        if not self._lane:
+            return 0
+        return self._lane.value().sessions()
+
+    def submit(mut self, var call: Self.C) raises -> StoreWait[Self.S, Self.C]:
+        """Queues `call` on the lane (`StoreLane.submit`); raises, naming the
+        lane, when the server has no store."""
+        if not self._lane:
+            raise Error(STORE_LANE + ": the server has no store")
+        return self._lane.value().submit(call^)
+
+
 struct Server[T: StealableTask, S: Store, C: StoreCall, W: IoWork](Movable):
     """The server's lanes, from its start on: the runtime's tasks of type
     `T`, the store `S` and its calls `C`, and the Listen and Pass lanes'
@@ -73,8 +113,9 @@ struct Server[T: StealableTask, S: Store, C: StoreCall, W: IoWork](Movable):
 
     var runtime: WorkStealingRuntime[Self.T]
     """The work-stealing runtime the tasks run on."""
-    var store: StoreLane[Self.S, Self.C]
-    """The store, and its lane of one thread per session."""
+    var store: StoreSlot[Self.S, Self.C]
+    """The store, and its lane of one thread per session; empty for a server
+    with no store."""
     var listen: FixedLane[Self.W]
     """The Listen lane, of one thread."""
     var placement: FixedLane[Self.W]
@@ -93,7 +134,32 @@ struct Server[T: StealableTask, S: Store, C: StoreCall, W: IoWork](Movable):
         """Starts the lanes: the runtime's workers (`worker_threads`, or the
         CPUs the process may use), `sessions` store sessions, and the Listen
         and Pass lanes. Raises what the part that refuses its size raises."""
-        var tasks = Int(limits.max_connections) + SERVICE_TASKS
+        # Every task, and the one thread of each of the two lanes below, may
+        # wait on the store at once.
+        var lane = StoreLane[Self.S, Self.C](
+            store^, sessions, _tasks(limits) + 2
+        )
+        self = Self._start(limits, StoreSlot[Self.S, Self.C](lane^), worker_threads)
+
+    @staticmethod
+    def without_store(
+        limits: Limits, worker_threads: Optional[Int]
+    ) raises -> Self:
+        """Starts the lanes of a server that has no store (the Rust server
+        started with neither `--store` nor `--job-listen`): the runtime's
+        workers and the Listen and Pass lanes, and an empty store slot, so
+        `sizes` reports `store 0`. Raises what the part that refuses its size
+        raises."""
+        return Self._start(limits, StoreSlot[Self.S, Self.C](), worker_threads)
+
+    @staticmethod
+    def _start(
+        limits: Limits,
+        var store: StoreSlot[Self.S, Self.C],
+        worker_threads: Optional[Int],
+    ) raises -> Self:
+        """The lanes around `store`."""
+        var tasks = _tasks(limits)
         var runtime = WorkStealingRuntime[Self.T](
             WorkStealingConfig(
                 blocking_queue=BLOCKING_QUEUE,
@@ -105,20 +171,29 @@ struct Server[T: StealableTask, S: Store, C: StoreCall, W: IoWork](Movable):
                 worker_threads=worker_threads,
             )
         )
-        # Every task, and the one thread of each of the two lanes below, may
-        # wait on the store at once.
-        var store_lane = StoreLane[Self.S, Self.C](store^, sessions, tasks + 2)
         var listen = FixedLane[Self.W](LISTEN_LANE, 1, 2)
         var placement = FixedLane[Self.W](PASS_LANE, 1, 2)
+        # A timeout too long to count in nanoseconds waits without a limit.
+        var drain_ns = UInt64.MAX
+        if limits.drain_timeout_ms <= UInt64.MAX // _NS_PER_MS:
+            drain_ns = limits.drain_timeout_ms * _NS_PER_MS
+        return Self(runtime^, store^, listen^, placement^, drain_ns)
+
+    def __init__(
+        out self,
+        var runtime: WorkStealingRuntime[Self.T],
+        var store: StoreSlot[Self.S, Self.C],
+        var listen: FixedLane[Self.W],
+        var placement: FixedLane[Self.W],
+        drain_ns: UInt64,
+    ):
+        """The server of lanes already started."""
         self.runtime = runtime^
-        self.store = store_lane^
+        self.store = store^
         self.listen = listen^
         self.placement = placement^
         self.requests = Drain()
-        # A timeout too long to count in nanoseconds waits without a limit.
-        self._drain_ns = UInt64.MAX
-        if limits.drain_timeout_ms <= UInt64.MAX // _NS_PER_MS:
-            self._drain_ns = limits.drain_timeout_ms * _NS_PER_MS
+        self._drain_ns = drain_ns
 
     def sizes(self) -> LaneSizes:
         """The size of each lane, read from the lanes."""
