@@ -55,6 +55,7 @@
 //! job runs; any other term is as above.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use js_sizing::{Bounds, ClassCurve, Day, HostSum, JobCurve, JobTerm, Key, TailSpans};
 use js_types::sched::FarmTime;
@@ -104,17 +105,45 @@ impl Ahead {
 }
 
 /// The curves a walk has read, so that a class's runs are weighed once for all of its jobs at one
-/// farm time; a cache is emptied when the history or the farm time changes (a walk starts one).
+/// farm time, and what [`JobSizes::ahead_of`] answered for the jobs of each set of keys, so that
+/// the jobs of one class at one age are read once; a cache is emptied when the history or the farm
+/// time changes (a walk starts one). It keeps, from one walk to the next, the curves the last walk
+/// read: a class whose profiles are as they were and whose runs weigh as they did at the last is
+/// read by the curve made then, which is the curve it would make now.
 #[derive(Debug, Default)]
 pub(crate) struct CurveCache {
-    curves: BTreeMap<(Key, Resource), Option<ClassCurve>>,
+    curves: BTreeMap<Resource, BTreeMap<Key, Option<Arc<ClassCurve>>>>,
+    ahead: BTreeMap<MeanKeys, BTreeMap<Read, Option<Ahead>>>,
+    kept: BTreeMap<Resource, BTreeMap<Key, Kept>>,
     ended0: bool,
 }
 
+/// A class's curve made at a walk, kept for the next ([`CurveCache`]).
+#[derive(Debug)]
+struct Kept {
+    /// The stamp of the class's profiles it was made from.
+    stamp: u64,
+    /// The weights of the class's kept runs it was made with.
+    weights: Vec<u64>,
+    /// The curve: `None` for a class with no kept run.
+    curve: Option<Arc<ClassCurve>>,
+    /// Whether a walk read it since the cache was last emptied.
+    read: bool,
+}
+
+/// What a reading of [`JobSizes::ahead_of`] was asked besides the keys: the resource, the age and
+/// the farm time, in milliseconds, and whether ended runs counted 0.
+type Read = (Resource, u64, u64, bool);
+
 impl CurveCache {
-    /// Forgets every curve.
+    /// Forgets every curve and every reading, but for the curves read since it was last emptied,
+    /// which are kept for the next walk.
     pub(crate) fn clear(&mut self) {
         self.curves.clear();
+        self.ahead.clear();
+        for kept in self.kept.values_mut() {
+            kept.retain(|_, kept| std::mem::take(&mut kept.read));
+        }
     }
 
     /// Reads the curves from now on as placement once read them when `on`, with a run that ended
@@ -127,9 +156,8 @@ impl CurveCache {
 
     /// The curve of `resource` read for the class `key`, when one was read and the class has it.
     fn get(&self, key: &Key, resource: Resource) -> Option<&ClassCurve> {
-        self.curves
-            .get(&(key.clone(), resource))
-            .and_then(Option::as_ref)
+        let curves = self.curves.get(&resource)?;
+        curves.get(key).and_then(Option::as_deref)
     }
 }
 
@@ -151,6 +179,26 @@ impl JobSizes {
     /// curve. A memory term whose largest figure is below the lower bound of the job's own class is
     /// that bound, flat ([`JobSizes::at_least_bound`]).
     pub(crate) fn ahead_of(
+        &self,
+        keys: &MeanKeys,
+        resource: Resource,
+        (age_ms, now): (u64, FarmTime),
+        cache: &mut CurveCache,
+    ) -> Option<Ahead> {
+        let asked = (resource, age_ms, now.as_millis(), cache.ended0);
+        let read = cache.ahead.get(keys).and_then(|reads| reads.get(&asked));
+        if let Some(read) = read {
+            return read.clone();
+        }
+        let read = self.ahead_read(keys, resource, (age_ms, now), cache);
+        let reads = cache.ahead.entry(keys.clone()).or_default();
+        reads.insert(asked, read.clone());
+        read
+    }
+
+    /// [`JobSizes::ahead_of`], read from the curves in `cache` rather than from what it answered
+    /// before.
+    fn ahead_read(
         &self,
         keys: &MeanKeys,
         resource: Resource,
@@ -292,26 +340,55 @@ impl JobSizes {
     /// Reads into `cache` the curve of `resource` the class `key` holds at `now`, unless it is
     /// there.
     fn load(&self, key: &Key, resource: Resource, now: FarmTime, cache: &mut CurveCache) {
-        cache
-            .curves
-            .entry((key.clone(), resource))
-            .or_insert_with(|| self.class_curve_of(key, resource, now));
+        let curves = cache.curves.entry(resource).or_default();
+        if !curves.contains_key(key) {
+            let kept = cache.kept.entry(resource).or_default();
+            let curve = self.class_curve_of(key, resource, now, kept);
+            curves.insert(key.clone(), curve);
+        }
     }
 
     /// The curve of `resource` the class `key` holds at `now`; `None` while profiles are not kept
-    /// or when it has kept no run of the resource.
-    fn class_curve_of(&self, key: &Key, resource: Resource, now: FarmTime) -> Option<ClassCurve> {
-        let class = self.profiles.as_ref()?.classes.get(key)?;
+    /// or when it has kept no run of the resource. The curve `kept` holds for the class is read
+    /// when it was made from the profiles the class holds now and its runs weighed then as they do
+    /// now; any other is made again, and kept.
+    fn class_curve_of(
+        &self,
+        key: &Key,
+        resource: Resource,
+        now: FarmTime,
+        kept: &mut BTreeMap<Key, Kept>,
+    ) -> Option<Arc<ClassCurve>> {
+        let classes = &self.profiles.as_ref()?.classes;
+        let (class, stamp) = classes.get(key).zip(classes.stamp(key))?;
+        let no_spans = TailSpans::default();
+        let (profile, runs, spans) = match resource {
+            Resource::Cpu => (&class.cpu, &class.cpu_curves, &no_spans),
+            Resource::Memory => (&class.memory, &class.memory_curves, &class.memory_spans),
+        };
         let at = now.as_millis();
-        counted!("class_curve.made", 1);
-        match resource {
-            Resource::Cpu => {
-                ClassCurve::of(&class.cpu, &class.cpu_curves, &TailSpans::default(), at)
+        let weights = profile.weights(at);
+        if let Some(held) = kept.get_mut(key).filter(|held| held.stamp == stamp) {
+            if held.weights != weights {
+                counted!("class_curve.weighed", 1);
+                let curve = held.curve.as_deref();
+                held.curve = curve.map(|curve| Arc::new(curve.weighed(&weights)));
+                held.weights = weights;
             }
-            Resource::Memory => {
-                ClassCurve::of(&class.memory, &class.memory_curves, &class.memory_spans, at)
-            }
+            held.read = true;
+            return held.curve.clone();
         }
+        counted!("class_curve.made", 1);
+        let curve = ClassCurve::of(profile, runs, spans, at).map(Arc::new);
+        let read = true;
+        let made = Kept {
+            stamp,
+            weights,
+            curve: curve.clone(),
+            read,
+        };
+        kept.insert(key.clone(), made);
+        curve
     }
 
     /// What a job whose keys are `keys` is charged flat for its CPU on `day`, in millicores: the

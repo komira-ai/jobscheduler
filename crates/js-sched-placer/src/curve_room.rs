@@ -565,7 +565,9 @@ impl Engine {
     pub(super) fn shaped(&mut self, walker: Walker, job: &JobRecord, now: FarmTime) -> Walker {
         let leaves = leaves_cpu(job);
         let reads = leaves & (self.curves != Curves::Off);
-        let keys = JobSizes::mean_keys_of(job);
+        // The keys the memory walk read for the job, when it left its memory to its history.
+        let walked = self.mean_keys_of(&job.id);
+        let keys = walked.unwrap_or_else(|| JobSizes::mean_keys_of(job));
         let curves = &mut self.book.curves;
         let ahead = reads.then(|| self.sizes.ahead_of(&keys, Resource::Cpu, (0, now), curves));
         let ahead = ahead.flatten();
@@ -583,7 +585,7 @@ impl Engine {
             .zip(slots)
             .map(|(name, slots)| KindCurve { name, slots });
         let class = (self.curves != Curves::Off).then(|| class_name(job));
-        let memory = self.queued_memory(job, walker.charge.memory_bytes, now);
+        let memory = self.queued_memory_by(job, &keys, walker.charge.memory_bytes, now);
         Walker {
             curve: curve.map(|curve| Shaped { curve }),
             memory,

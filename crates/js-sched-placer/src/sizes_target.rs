@@ -20,7 +20,7 @@ use js_jobs::JobRecord;
 use js_sizing::{Key, Outcome, Run};
 use js_types::SIZE_CLASS_LABEL;
 
-use super::{JobSizes, key_under, label_hash, text_hash};
+use super::{JobSizes, fallback_under, key_under, label_hash, text_hash};
 
 impl JobSizes {
     /// The estimator's key of `job`'s target class: the class its `size-class` label names, under
@@ -28,11 +28,8 @@ impl JobSizes {
     /// key (the label is then its class), names no label, or names its own class or its fallback
     /// class (a class is taught each run once).
     pub(crate) fn target_key_of(job: &JobRecord) -> Option<Key> {
-        job.spec.history_key.as_ref()?;
-        let class = job.spec.labels.get(SIZE_CLASS_LABEL)?;
-        let key = Some(key_under(job, label_hash(class)));
-        let taken = [Some(Self::key_of(job)), Self::fallback_key_of(job)];
-        key.filter(|key| !taken.contains(&Some(key.clone())))
+        let own = Self::key_of(job);
+        target_under(job, [Some(&own), fallback_under(job, &own).as_ref()])
     }
 
     /// The estimator's key of `job`'s target kind class: the class of the first two words of its
@@ -46,6 +43,14 @@ impl JobSizes {
         let text = format!("target-kind\0{target} {kind}");
         Some(key_under(job, text_hash(&text)))
     }
+}
+
+/// [`JobSizes::target_key_of`] `job`, whose own key and fallback key are `taken`.
+pub(super) fn target_under(job: &JobRecord, taken: [Option<&Key>; 2]) -> Option<Key> {
+    job.spec.history_key.as_ref()?;
+    let class = job.spec.labels.get(SIZE_CLASS_LABEL)?;
+    let key = key_under(job, label_hash(class));
+    (!taken.contains(&Some(&key))).then_some(key)
 }
 
 /// The keys a run of `job` is taught to, in order: its client's whole history on its platform

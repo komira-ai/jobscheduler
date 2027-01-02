@@ -565,8 +565,11 @@ impl Profile {
         shaped_by(self.runs.len(), self.window())
     }
 
-    /// The weight of each kept run at `at_ms`, in Q32.
-    pub(crate) fn weights(&self, at_ms: u64) -> Vec<u64> {
+    /// The weight of each kept run at `at_ms`, in Q32, the oldest first: what
+    /// [`crate::ClassCurve::of`] weighs the runs by at `at_ms`, so a curve made at another time
+    /// whose weights were these is the curve it makes.
+    #[must_use]
+    pub fn weights(&self, at_ms: u64) -> Vec<u64> {
         self.runs
             .iter()
             .map(|r| weight(at_ms.saturating_sub(r.ended_ms)))

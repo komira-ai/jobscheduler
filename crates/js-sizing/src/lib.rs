@@ -251,7 +251,7 @@ pub use key::{Basis, Cfg, Day, Instance, Key, Level, PlatformClass, Shape};
 pub use memory_checks::{
     HeldOutWindow, MAX_SPREAD, MIN_WHOLE_MEMORY_SERIES, MemoryChecks, spread_within,
 };
-pub use memory_curve::{HeldOut, MemoryCurve};
+pub use memory_curve::{HeldOut, MemoryCurve, RemainingMax};
 pub use profile::{
     BUCKETS, CHECK_RUNS, CPU_UNIT, Checked, Combine, FIT_PERMILLE, HALF_LIFE_MS, MAX_RUNS,
     MEMORY_UNIT, MIN_RUNS, MIN_SLOT_RUNS, OVERRUN_PERMILLE, Profile, RunSeries, SLOT_SECS,

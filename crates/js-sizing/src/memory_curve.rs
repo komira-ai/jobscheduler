@@ -36,10 +36,9 @@ use crate::tail_spans::{MEMORY_SLOTS, TailSpans, memory_slot, memory_slot_ms};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemoryCurve {
     booking: Vec<u64>,
-    reach: Vec<usize>,
     top: Vec<u64>,
-    remaining: Vec<u64>,
-    flat_bytes: u64,
+    /// How many kept runs reached each slot, and what they still held from there on.
+    max: RemainingMax,
     /// Each kept run's decay weight and what it held at each memory slot it reached
     /// ([`crate::memory_slot`]; after 128 s, the most in each span): what
     /// [`MemoryCurve::ahead`] reads.
@@ -88,21 +87,10 @@ impl MemoryCurve {
     /// The curve of `profile` and `spans` at `at_ms` for a flat booking of `flat_bytes`, whatever
     /// its runs.
     fn read((profile, spans): (&Profile, &TailSpans), flat_bytes: u64, at_ms: u64) -> Self {
-        let margined = |own: Option<u32>| {
-            own.map_or(flat_bytes, |mib| {
-                sized(u64::from(mib) * MIB).min(flat_bytes)
-            })
-        };
-        let (starts, tail) = profile.remaining_p90s(at_ms);
-        let mut reach = Vec::with_capacity(TAIL_SLOT + 1);
-        let mut top = Vec::with_capacity(TAIL_SLOT + 1);
-        for slot in 0..TAIL_SLOT {
-            reach.push(profile.slot_runs(slot));
-            top.push(margined(profile.slot_max(slot)));
-        }
-        reach.push(profile.tail_runs());
-        top.push(margined(profile.tail_max()));
-        let remaining = starts.into_iter().chain([tail]).map(margined).collect();
+        let top = (0..TAIL_SLOT).map(|slot| profile.slot_max(slot));
+        let top = top.chain([profile.tail_max()]);
+        let top = top.map(|own| margined(own, flat_bytes)).collect();
+        let max = RemainingMax::read(profile, flat_bytes, at_ms);
         let runs = profile.held_by_slot(at_ms, spans);
         let slot_reach = (0..MEMORY_SLOTS).map(|slot| {
             let reached = runs.iter().filter(|(_, held)| held.len() > slot);
@@ -110,10 +98,8 @@ impl MemoryCurve {
         });
         let mut curve = Self {
             booking: Vec::new(),
-            reach,
             top,
-            remaining,
-            flat_bytes,
+            max,
             slot_reach: slot_reach.collect(),
             runs,
         };
@@ -147,7 +133,7 @@ impl MemoryCurve {
     pub fn charge(&self, age_ms: u64, k: usize) -> u64 {
         let own = memory_slot(age_ms);
         if self.slot_reach[own] == 0 {
-            return self.flat_bytes;
+            return self.max.flat_bytes;
         }
         let (from, to) = covered(age_ms, k);
         let ages = (from..=to).map(|slot| self.held_at(own, slot));
@@ -162,7 +148,7 @@ impl MemoryCurve {
         let reached = self.runs.iter().filter(|(_, held)| held.len() > own);
         let at_slot = reached.map(|(w, held)| (held.get(slot).copied().unwrap_or(0), *w));
         let p90 = by_run_p90(at_slot.collect()).unwrap_or(0);
-        let bytes = sized(u64::from(p90) * MIB).min(self.flat_bytes);
+        let bytes = sized(u64::from(p90) * MIB).min(self.max.flat_bytes);
         if p90 == 0 { 0 } else { bytes }
     }
 
@@ -228,7 +214,7 @@ impl MemoryCurve {
     /// it reads [`TAIL_SLOT`].
     #[must_use]
     pub fn reach(&self, slot: usize) -> usize {
-        self.reach[slot.min(TAIL_SLOT)]
+        self.max.reach[slot.min(TAIL_SLOT)]
     }
 
     /// The figure at `slot`: the booking (the 90th percentile by run of what every kept run held
@@ -236,7 +222,7 @@ impl MemoryCurve {
     /// [`MIN_SLOT_RUNS`] kept runs reached it, the largest of those runs with the margin where
     /// one to three did, and the flat booking where none did.
     fn figure(&self, slot: usize) -> u64 {
-        if self.reach[slot] >= MIN_SLOT_RUNS {
+        if self.max.reach[slot] >= MIN_SLOT_RUNS {
             self.booking[slot]
         } else {
             self.top[slot]
@@ -270,11 +256,7 @@ impl MemoryCurve {
     /// placer counts beside the charges.
     #[must_use]
     pub fn remaining_max(&self, age_ms: u64) -> u64 {
-        let own = age_slot(age_ms);
-        if self.reach[own] == 0 {
-            return self.flat_bytes;
-        }
-        self.remaining[own]
+        self.max.remaining_max(age_ms)
     }
 
     /// What a running job `age_ms` old is charged as still to hold at each of the
@@ -306,7 +288,7 @@ impl MemoryCurve {
         }
         let own = memory_slot(age_ms);
         if self.slot_reach[own] == 0 {
-            return vec![self.flat_bytes; MEMORY_SLOTS];
+            return vec![self.max.flat_bytes; MEMORY_SLOTS];
         }
         let figures: Vec<u64> = (0..MEMORY_SLOTS)
             .map(|slot| {
@@ -373,14 +355,73 @@ impl MemoryCurve {
     /// The remaining maximum of a job just started.
     #[must_use]
     pub fn age0(&self) -> u64 {
-        self.remaining_max(0)
+        self.max.age0()
     }
 
     /// Whether `run`, a finished run of the class, held more at some age than this curve (the
-    /// class's curve before it learned the run) had charged it from there on. Its slots are
+    /// class's curve before it learned the run) had charged it from there on
+    /// ([`RemainingMax::misses`]).
+    #[must_use]
+    pub fn misses(&self, run: RunSeries<'_>) -> bool {
+        self.max.misses(run)
+    }
+}
+
+/// What the kept runs of a class still held from each memory slot on, and how many of them
+/// reached each slot: the remaining maxima of its memory curve ([`MemoryCurve::remaining_max`]),
+/// which a finished run of the class is scored against ([`RemainingMax::misses`],
+/// [`RemainingMax::age0`]), read without the rest of the curve.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemainingMax {
+    reach: Vec<usize>,
+    remaining: Vec<u64>,
+    flat_bytes: u64,
+}
+
+impl RemainingMax {
+    /// The remaining maxima of the curve [`MemoryCurve::from_first_run`] makes of `profile` at
+    /// `at_ms` for a flat booking of `flat_bytes`; `None` for a profile that has kept no run.
+    #[must_use]
+    pub fn from_first_run(profile: &Profile, flat_bytes: u64, at_ms: u64) -> Option<Self> {
+        (profile.runs() > 0).then(|| Self::read(profile, flat_bytes, at_ms))
+    }
+
+    /// The remaining maxima of `profile` at `at_ms` for a flat booking of `flat_bytes`, whatever
+    /// its runs.
+    fn read(profile: &Profile, flat_bytes: u64, at_ms: u64) -> Self {
+        let (starts, tail) = profile.remaining_p90s(at_ms);
+        let mut reach: Vec<usize> = (0..TAIL_SLOT).map(|slot| profile.slot_runs(slot)).collect();
+        reach.push(profile.tail_runs());
+        let remaining = starts.into_iter().chain([tail]);
+        let remaining = remaining.map(|own| margined(own, flat_bytes)).collect();
+        Self {
+            reach,
+            remaining,
+            flat_bytes,
+        }
+    }
+
+    /// [`MemoryCurve::remaining_max`].
+    #[must_use]
+    pub fn remaining_max(&self, age_ms: u64) -> u64 {
+        let own = age_slot(age_ms);
+        if self.reach[own] == 0 {
+            return self.flat_bytes;
+        }
+        self.remaining[own]
+    }
+
+    /// The remaining maximum of a job just started.
+    #[must_use]
+    pub fn age0(&self) -> u64 {
+        self.remaining_max(0)
+    }
+
+    /// Whether `run`, a finished run of the class, held more at some age than these remaining
+    /// maxima (the class's before it learned the run) had charged it from there on. Its slots are
     /// walked in age order (its start slots, then [`TAIL_SLOT`] with its peak after 128 s when
     /// it lasted past it); the charge is the smallest remaining maximum
-    /// ([`MemoryCurve::remaining_max`]) over the slots walked so far, where a slot no kept run
+    /// ([`RemainingMax::remaining_max`]) over the slots walked so far, where a slot no kept run
     /// reached leaves the charge as it was (the run outlived every kept run, and only memory
     /// that then rose above what it was charged counts). The run misses when its value, in
     /// bytes, is above the charge at some slot. A series with no point never misses.
@@ -404,6 +445,14 @@ impl MemoryCurve {
         }
         false
     }
+}
+
+/// `mib` MiB with the margin of the flat memory booking, never above `flat_bytes`; `flat_bytes`
+/// for none.
+fn margined(own: Option<u32>, flat_bytes: u64) -> u64 {
+    own.map_or(flat_bytes, |mib| {
+        sized(u64::from(mib) * MIB).min(flat_bytes)
+    })
 }
 
 /// `num / den` rounded to the nearest whole number, a half up, held to a `u64`; `den` is never

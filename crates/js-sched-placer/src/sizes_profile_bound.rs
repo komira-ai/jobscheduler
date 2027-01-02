@@ -126,10 +126,16 @@ struct Dropped {
     crossings: AtomicU64,
 }
 
+/// The stamp the next class put is given ([`Classes::stamp`]), counted over every set of classes and
+/// every copy, so that no two puts give one stamp.
+static NEXT_STAMP: AtomicU64 = AtomicU64::new(0);
+
 /// The classes' profiles, the index of their last runs, and the bytes they hold.
 #[derive(Debug)]
 pub(super) struct Classes {
     map: BTreeMap<Key, ClassProfile>,
+    /// The stamp each class was given when it was last put ([`Classes::stamp`]).
+    stamps: BTreeMap<Key, u64>,
     /// Each class not in use by the end of its last run, so the earliest comes first (of two that
     /// ended at once, the smaller key). A class in use is not in it.
     by_end: BTreeSet<(u64, Key)>,
@@ -155,6 +161,7 @@ impl Clone for Classes {
         let bytes = map.iter().map(|(key, class)| class_bytes(key, class)).sum();
         Self {
             map,
+            stamps: self.stamps.clone(),
             by_end: self.by_end.clone(),
             named: self.named.clone(),
             in_use: self.in_use.clone(),
@@ -178,6 +185,7 @@ impl Classes {
     pub(super) fn with_bound(bound: usize) -> Self {
         Self {
             map: BTreeMap::new(),
+            stamps: BTreeMap::new(),
             by_end: BTreeSet::new(),
             named: BTreeMap::new(),
             in_use: BTreeMap::new(),
@@ -191,6 +199,13 @@ impl Classes {
     /// The profiles of the class `key`, if it has them.
     pub(super) fn get(&self, key: &Key) -> Option<&ClassProfile> {
         self.map.get(key)
+    }
+
+    /// The stamp the class `key` was given when it was last put, if it has profiles: a class is
+    /// changed only by being taken and put back, and a put gives a stamp no other put gave, so two
+    /// reads of a class that found one stamp read the same profiles.
+    pub(super) fn stamp(&self, key: &Key) -> Option<u64> {
+        self.stamps.get(key).copied()
     }
 
     /// How many classes have profiles.
@@ -241,6 +256,7 @@ impl Classes {
     /// counted again as they now stand.
     pub(super) fn take(&mut self, key: &Key) -> Option<ClassProfile> {
         let class = self.map.remove(key)?;
+        self.stamps.remove(key);
         self.by_end.remove(&(class.last_ended_ms, key.clone()));
         self.bytes -= class_bytes(key, &class);
         Some(class)
@@ -255,6 +271,8 @@ impl Classes {
         if !self.in_use.contains_key(&key) {
             self.by_end.insert((class.last_ended_ms, key.clone()));
         }
+        let stamp = NEXT_STAMP.fetch_add(1, Ordering::Relaxed);
+        self.stamps.insert(key.clone(), stamp);
         self.map.insert(key, class);
         self.evict_over_bound();
     }

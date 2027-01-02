@@ -212,6 +212,27 @@ fn the_runs_of_a_class_weigh_by_the_age_of_their_end() {
     assert_eq!(curve.at(0).expect("a curve").values(), &[mib(300); 4]);
 }
 
+/// Asserts a curve made at one time and read again by the weights its class's runs have at a later
+/// time is the curve the class makes then, for CPU and for memory, of a run of 12 s and one of 40 s
+/// that ended 8 hours apart; and that read again by the weights it was made with it is itself.
+/// Catches a curve read again that keeps a run's old weight, or reads its points by another rule
+/// than the curve made anew.
+#[test]
+fn a_curve_read_again_by_later_weights_is_the_curve_made_then() {
+    let (short, long) = ([16u32, 32, 48], [64u32; 10]);
+    for unit in [CPU_UNIT, MEMORY_UNIT] {
+        let runs = [(whole(&short, 4), E), (whole(&long, 4), E + 8 * 3_600_000)];
+        let (profile, curves) = class(unit, &runs);
+        let spans = TailSpans::default();
+        let made = |at| ClassCurve::of(&profile, &curves, &spans, at).expect("a class with runs");
+        let (then, later) = (E + 9 * 3_600_000, E + 30 * 3_600_000);
+        assert_ne!(profile.weights(then), profile.weights(later));
+        assert_ne!(made(then), made(later));
+        assert_eq!(made(then).weighed(&profile.weights(later)), made(later));
+        assert_eq!(made(then).weighed(&profile.weights(then)), made(then));
+    }
+}
+
 /// Asserts runs too old to weigh weigh alike when all of them are (a class idle for 33 half-lives
 /// still has its curve), and weigh nothing next to a run that has a weight. Catches a division by
 /// no weight, and a stale run dragging a fresh class down.

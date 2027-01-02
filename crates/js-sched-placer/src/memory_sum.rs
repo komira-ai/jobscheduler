@@ -68,7 +68,7 @@ use super::Engine;
 use super::curve_room::{LiveJob, leaves_memory};
 use super::memory_room::{FOR_LIFE_MS, HostCharge};
 use crate::map;
-use crate::sizes::{Ahead, Curves, JobSizes, Resource};
+use crate::sizes::{Ahead, Curves, JobSizes, MeanKeys, Resource};
 
 /// The host term, signed: what the reading `used` shows beyond what the jobs it saw are predicted
 /// to hold (`in_reading`) and the scheduler's other leases `leases`, held to the 64 bits the sum
@@ -173,17 +173,27 @@ impl Engine {
         booked: u64,
         now: FarmTime,
     ) -> JobCurve {
+        self.queued_memory_by(job, &JobSizes::mean_keys_of(job), booked, now)
+    }
+
+    /// [`Engine::queued_memory`] of `job`, whose keys are `keys`.
+    pub(super) fn queued_memory_by(
+        &mut self,
+        job: &JobRecord,
+        keys: &MeanKeys,
+        booked: u64,
+        now: FarmTime,
+    ) -> JobCurve {
         if self.curves == Curves::Off {
             return JobCurve::default();
         }
         if !leaves_memory(job) {
             return JobCurve::held(booked, FOR_LIFE_MS);
         }
-        let keys = JobSizes::mean_keys_of(job);
         let curves = &mut self.book.curves;
         let ahead = self
             .sizes
-            .ahead_of(&keys, Resource::Memory, (0, now), curves);
+            .ahead_of(keys, Resource::Memory, (0, now), curves);
         memory_term(ahead, booked)
     }
 }

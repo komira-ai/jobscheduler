@@ -215,10 +215,10 @@ impl Engine {
     }
 
     /// Whether the engine holds a job allocation on `host` that holds one of the host ports
-    /// `ports`.
+    /// `ports`; never when `ports` is empty, so no hold is looked at then.
     pub(super) fn port_held_on(&self, host: &HostId, ports: &[u16]) -> bool {
         let mut here = self.jobs.values().filter(|hold| hold.host == *host);
-        here.any(|hold| hold.host_ports.iter().any(|port| ports.contains(port)))
+        !ports.is_empty() && here.any(|hold| hold.host_ports.iter().any(|p| ports.contains(p)))
     }
 
     /// Takes up the allocation of `job` on `host`, booking `booked` and the host ports
