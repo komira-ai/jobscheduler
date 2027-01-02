@@ -426,7 +426,7 @@ impl Engine {
         self.book.curves.clear();
         self.book.held.clear();
         self.remaining.held.clear();
-        self.begin_memory_walk(&hosts, queued, now);
+        timed!("curve.memory"; self.begin_memory_walk(&hosts, queued, now));
         let ids: BTreeSet<&JobId> = queued.iter().map(|job| &job.id).collect();
         self.book.shadowed.retain(|job| ids.contains(job));
         self.book.predictions.clear();
@@ -436,11 +436,11 @@ impl Engine {
             .collect();
         let mut tables = BTreeMap::new();
         for host in curved {
-            let table = self.table_of(host, now);
+            let table = timed!("curve.tables", self.table_of(host, now));
             tables.insert(host.clone(), table);
         }
         self.book.tables = tables;
-        self.record_walk(&offered, now);
+        timed!("curve.record"; self.record_walk(&offered, now));
         self.book.walked = (offered, now);
     }
 

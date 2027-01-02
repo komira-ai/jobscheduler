@@ -34,7 +34,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use js_cpu_replay::runs::{Host, Run, RunEnd, Runs};
 use js_jobs::{
@@ -59,7 +59,8 @@ use js_types::{
 };
 
 use super::by_job::Booking;
-use super::measure::{Measure, Report, at_age};
+use super::costs::{Costs, Part};
+use super::measure::{Measure, Placements, Report, at_age};
 use super::watch::Watch;
 
 /// One MiB.
@@ -514,7 +515,15 @@ impl<'a> Farm<'a> {
 
 /// Replays `runs` as `settings` say: what the measure found.
 pub(crate) fn replay(runs: &Runs, settings: Settings) -> Report {
+    replay_costed(runs, settings).0
+}
+
+/// Replays `runs` as `settings` say: what the measure found, and where the replay's time went.
+pub(crate) fn replay_costed(runs: &Runs, settings: Settings) -> (Report, Costs) {
+    let mut costs = Costs::default();
     let farm = Farm::new(runs, settings);
+    // What the passes did while the placer was built is no step's.
+    drop(js_sched_placer::pass_work::take());
     let (window_from, window_to) = runs.window_ms;
     let open_ms = window_from.saturating_sub(settings.lead_ms);
     let mut measure = Measure::new(runs, settings, farm.memory_capacities());
@@ -544,9 +553,20 @@ pub(crate) fn replay(runs: &Runs, settings: Settings) -> Report {
     let mut swept = 0;
     let mut most_waiting = 0;
     let mut overflowed_ms = None;
+    let mut placements = Placements::default();
     loop {
         farm.set_ms(ms);
         let opened = ms >= open_ms;
+        if opened && costs.window.steps == 0 {
+            costs.teach.placer = js_sched_placer::pass_work::take();
+        }
+        let part: &mut Part = if opened {
+            &mut costs.window
+        } else {
+            &mut costs.teach
+        };
+        part.steps += 1;
+        let since = Instant::now();
         // Before the opening, a coarser step that lands on the opening.
         let step = if opened {
             settings.tick_ms
@@ -568,6 +588,8 @@ pub(crate) fn replay(runs: &Runs, settings: Settings) -> Report {
             farm.end(run);
             measure.ended(run, at);
         }
+        part.timed("1 ends", since);
+        let since = Instant::now();
         // 2. Arrivals: the runs the farm placed before the opening are placed as it placed them;
         // from the opening, the others are submitted for the pass.
         while let Some(run) = recorded.next_if(|run| placed_at(&runs.runs[*run]) <= ms) {
@@ -588,12 +610,16 @@ pub(crate) fn replay(runs: &Runs, settings: Settings) -> Report {
             farm.submit(run);
             waiting.insert(run);
         }
+        part.timed("2 arrivals", since);
+        let since = Instant::now();
         // 3. Starts.
         for (run, at) in &placed {
             if at.started_ms <= ms && started.insert(*run) {
                 farm.start(*run);
             }
         }
+        part.timed("3 starts", since);
+        let since = Instant::now();
         // 4. Beats.
         let mut by_host: Vec<Vec<(usize, Placed)>> = vec![Vec::new(); runs.hosts.len()];
         for (run, at) in &placed {
@@ -610,9 +636,14 @@ pub(crate) fn replay(runs: &Runs, settings: Settings) -> Report {
             farm.beat(host, beat + 1, (ms, cpu_used[host]), running);
         }
         beat += 1;
+        part.timed("4 beats", since);
         // 5. The pass, as the server's tick runs it.
+        let since = Instant::now();
+        let passed = farm.pass();
+        part.timed("5 pass", since);
+        let since = Instant::now();
         let mut new = Vec::new();
-        for run in farm.pass() {
+        for run in passed {
             waiting.remove(&run);
             let host = farm.host_of(run);
             let record = &runs.runs[run];
@@ -625,21 +656,29 @@ pub(crate) fn replay(runs: &Runs, settings: Settings) -> Report {
             };
             placed.insert(run, at);
             measure.placed(run, at, farm.booking(run, host));
+            placements.add(run, host, ms);
             new.push((run, host));
         }
+        part.timed("5 placed", since);
+        let since = Instant::now();
         if opened {
             watch.walked((ms, &farm.placer, &farm.hosts), &new, &placed);
         }
+        part.timed("5 watch", since);
+        let since = Instant::now();
         // 6. The measure.
         measure.tick(
             ms,
             &placed,
             (&waiting, opened && tick.is_multiple_of(settings.room_every)),
         );
+        part.timed("6 measure", since);
+        let since = Instant::now();
         if ms / SWEEP_MS != swept {
             swept = ms / SWEEP_MS;
             farm.sweep();
         }
+        part.timed("7 sweep", since);
         let window_done = ms >= window_to
             && arrivals.peek().is_none()
             && !waiting
@@ -658,8 +697,14 @@ pub(crate) fn replay(runs: &Runs, settings: Settings) -> Report {
             tick += 1;
         }
     }
+    if costs.window.steps > 0 {
+        costs.window.placer = js_sched_placer::pass_work::take();
+    } else {
+        costs.teach.placer = js_sched_placer::pass_work::take();
+    }
     let mut report = measure.report(ms, &waiting, (most_waiting, overflowed_ms));
     report.watched = watch.report(ms);
     report.profiles = farm.placer.telemetry().profiles;
-    report
+    report.placements = placements;
+    (report, costs)
 }

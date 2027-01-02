@@ -139,10 +139,13 @@ impl QueueBackfill<usize, HostId> for JobWalk<'_> {
     fn place(&mut self, at: &usize, offered: &BTreeSet<HostId>) -> Option<HostId> {
         let walker = &self.walkers[*at];
         let room: BTreeSet<HostId> = offered.difference(&self.tainted).cloned().collect();
+        counted!("walk.place.offered", room.len() as u64);
         let place = (&room, &self.usable[*at]);
-        let host = self
-            .engine
-            .shadowed_try(walker, place, self.now, &mut self.settled);
+        let host = timed!(
+            "walk.place",
+            self.engine
+                .shadowed_try(walker, place, self.now, &mut self.settled)
+        );
         #[cfg(any(test, feature = "test-support"))]
         {
             let holders = &self.holders;
@@ -166,7 +169,10 @@ impl QueueBackfill<usize, HostId> for JobWalk<'_> {
         let hosts = open.iter().filter(|host| usable.contains(host));
         let hosts = hosts.filter(|host| !self.tainted.contains(*host));
         let walker = &self.walkers[*at];
-        let held = self.engine.reservation(walker, (hosts, behind));
+        let held = timed!(
+            "walk.reserve",
+            self.engine.reservation(walker, (hosts, behind))
+        );
         for (host, start) in &held {
             self.engine.hold_for(walker, host, *start);
             self.holders.insert(host.clone(), walker.clone());

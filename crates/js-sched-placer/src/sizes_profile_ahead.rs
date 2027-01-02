@@ -157,6 +157,7 @@ impl JobSizes {
         (age_ms, now): (u64, FarmTime),
         cache: &mut CurveCache,
     ) -> Option<Ahead> {
+        counted!("ahead.read", 1);
         let bounds = self.bounds.as_ref()?;
         let kind = keys
             .fallback
@@ -302,6 +303,7 @@ impl JobSizes {
     fn class_curve_of(&self, key: &Key, resource: Resource, now: FarmTime) -> Option<ClassCurve> {
         let class = self.profiles.as_ref()?.classes.get(key)?;
         let at = now.as_millis();
+        counted!("class_curve.made", 1);
         match resource {
             Resource::Cpu => {
                 ClassCurve::of(&class.cpu, &class.cpu_curves, &TailSpans::default(), at)
