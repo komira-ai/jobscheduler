@@ -12,6 +12,9 @@
 # line says `tls=true`, the start says gRPC is not served there (HTTP/1.1
 # only, unlike Rust), and the job is submitted to the gateway over
 # `https://127.0.0.1:<port>`, trusting the root that signed the certificate.
+# The program's `--metrics-listen` is on a loopback port: a scrape after the
+# placement reads the job tables and the registry's hosts through the job
+# side's metrics routes (`JobMetricsRoutes`).
 # =============================================================================
 
 from std.testing import assert_equal, assert_true
@@ -19,7 +22,7 @@ from std.testing import assert_equal, assert_true
 from http_core.codec.types import HttpMethod
 
 from js_server_wire.agent import Certs, HostSession, hello_json, starts
-from js_server_wire.calls import AgentCaller
+from js_server_wire.calls import AgentCaller, gateway
 from js_server_wire.running import LINE_POLLS, Running, port_of, value_after
 from js_server_wire.setup import PROGRAM, files, job_args, joined, scratch, staged, tls_args
 
@@ -34,22 +37,28 @@ struct _Started(Movable):
     var running: Running
     var agent_port: UInt16
     var job_port: UInt16
+    var metrics_port: UInt16
     var certs: Certs
 
-    def __init__(out self, var running: Running, agent_port: UInt16, job_port: UInt16, var certs: Certs):
+    def __init__(
+        out self, var running: Running, agent_port: UInt16, job_port: UInt16, metrics_port: UInt16, var certs: Certs
+    ):
         self.running = running^
         self.agent_port = agent_port
         self.job_port = job_port
+        self.metrics_port = metrics_port
         self.certs = certs^
 
 
 def _start(name: String) raises -> _Started:
     """The program with the job service on and its agent listener on TLS,
-    admitting the hosts of a new test CA."""
+    admitting the hosts of a new test CA, and its metrics on a loopback port."""
     var dir = scratch(name)
     files(dir)
     var certs = Certs(dir)
     var args = joined(job_args(dir, "1h"), tls_args(dir, certs.ca()))
+    args.append(String("--metrics-listen"))
+    args.append(String("127.0.0.1:0"))
     var running = Running.start(staged(String(PROGRAM)), args)
     var listening = running.stdout_line("listening on ")
     var agent_port = port_of(String(listening[byte = "listening on ".byte_length() :]))
@@ -58,7 +67,9 @@ def _start(name: String) raises -> _Started:
     var warned = running.stderr_line("the job port over TLS serves")
     assert_true(_NO_GRPC in warned, warned)
     var job_port = port_of(value_after(said, "addr="))
-    return _Started(running^, agent_port, job_port, certs^)
+    var metrics = running.stderr_line("serving the metrics addr=")
+    var metrics_port = port_of(value_after(metrics, "addr="))
+    return _Started(running^, agent_port, job_port, metrics_port, certs^)
 
 
 def _failed(mut started: _Started, e: Error) -> Error:
@@ -80,8 +91,9 @@ def _stop(mut started: _Started) raises:
 def test_a_host_is_welcomed_heard_and_given_the_job_placed_on_it() raises:
     """`farm-1`, by its certificate, says hello (200, a session) and beats
     (200, no start); a job submitted through the gateway on the TLS job port
-    is then placed on it
-    by the program's pass, and a heartbeat's reply carries the job's start."""
+    is then placed on it by the program's pass, and a heartbeat's reply
+    carries the job's start. A scrape then reads the job tables and the
+    host: no job queued, and `farm-1` booked with the job's CPU and memory."""
     var started = _start("agent_wire_job")
     try:
         _placed(started)
@@ -110,6 +122,15 @@ def _placed(mut started: _Started) raises:
             break
     assert_equal(len(given), 1, "a heartbeat's reply carries the job's start")
     assert_equal(given[0], "wire-job")
+    # The metrics listener is plain HTTP; the scrape ignores the bearer.
+    var scraped = gateway(started.metrics_port, HttpMethod.get(), String("/metrics"), String())
+    assert_equal(scraped.status, 200, scraped.body)
+    for line in [
+        'js_jobs{state="queued"} 0\n',
+        'js_host_cpu_booked_millicores{host="farm-1"} 1500\n',
+        'js_host_memory_booked_bytes{host="farm-1"} 1073741824\n',
+    ]:
+        assert_true(String(line) in scraped.body, String(line) + " in the scrape:\n" + scraped.body)
     _stop(started)
 
 
