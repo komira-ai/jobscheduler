@@ -37,31 +37,51 @@ def test_a_start_that_asks_for_nothing_unserved_is_accepted() raises:
     assert_equal(_refusal(extra), "accepted")
 
 
-def test_the_job_listener_is_refused_by_name() raises:
-    """`--job-listen` is refused: the job service is not served."""
-    var extra = List[String]()
-    extra.append("--job-listen")
-    extra.append("127.0.0.1:0")
-    assert_equal(_refusal(extra), "--job-listen: the job service" + NOT_SERVED)
+def _of(*words: String) -> List[String]:
+    """The flags `words`, in order."""
+    var out = List[String]()
+    for word in words:
+        out.append(word)
+    return out^
 
 
-def test_tls_is_refused_by_name() raises:
-    """`--tls-cert` with its key is refused: TLS is not served."""
-    var extra = List[String]()
-    extra.append("--tls-cert")
-    extra.append("/p/cert")
-    extra.append("--tls-key")
-    extra.append("/p/key")
-    assert_equal(_refusal(extra), "--tls-cert: TLS" + NOT_SERVED)
+def _tls() -> List[String]:
+    return _of("--tls-cert", "/p/cert", "--tls-key", "/p/key")
 
 
-def test_a_store_is_refused_by_name() raises:
-    """`--store` is refused: no store is opened."""
-    var extra = List[String]()
-    extra.append("--store")
-    extra.append("/p/store")
-    extra.append("--allow-sqlite-store")
-    assert_equal(_refusal(extra), "--store: a store" + NOT_SERVED)
+def test_the_job_service_is_served() raises:
+    """`--job-listen` is accepted: the program serves the job service, and
+    with it a store (`--store`) and TLS with a client CA for agents."""
+    assert_equal(_refusal(_of("--job-listen", "127.0.0.1:0")), "accepted")
+    assert_equal(
+        _refusal(_of("--job-listen", "127.0.0.1:0", "--store", "/p/store", "--allow-sqlite-store")),
+        "accepted",
+    )
+    var tls = _tls()
+    tls.extend(_of("--agent-client-ca", "/p/ca", "--job-listen", "127.0.0.1:0"))
+    assert_equal(_refusal(tls), "accepted")
+
+
+def test_tls_without_a_client_ca_for_agents_is_refused_by_name() raises:
+    """`--tls-cert` with no `--agent-client-ca` is refused, with the job
+    service or without it: the agent listener asks every client for a
+    certificate."""
+    assert_equal(_refusal(_tls()), "--tls-cert: TLS without agent client certificates" + NOT_SERVED)
+    var with_jobs = _tls()
+    with_jobs.extend(_of("--job-listen", "127.0.0.1:0"))
+    assert_equal(_refusal(with_jobs), "--tls-cert: TLS without agent client certificates" + NOT_SERVED)
+
+
+def test_tls_a_client_ca_and_a_store_without_the_job_service_are_refused_by_name() raises:
+    """With no job service the program serves the health, readiness and
+    metrics routes only: TLS, a client CA and a store are refused by name."""
+    var tls = _tls()
+    tls.extend(_of("--agent-client-ca", "/p/ca"))
+    assert_equal(_refusal(tls), "--tls-cert: TLS without the job service" + NOT_SERVED)
+    assert_equal(
+        _refusal(_of("--store", "/p/store", "--allow-sqlite-store")),
+        "--store: a store without the job service" + NOT_SERVED,
+    )
 
 
 def test_an_ipv6_listen_address_is_refused_naming_its_flag() raises:
@@ -97,9 +117,9 @@ def test_the_job_store_verb_is_refused_before_any_flag() raises:
 
 def main() raises:
     test_a_start_that_asks_for_nothing_unserved_is_accepted()
-    test_the_job_listener_is_refused_by_name()
-    test_tls_is_refused_by_name()
-    test_a_store_is_refused_by_name()
+    test_the_job_service_is_served()
+    test_tls_without_a_client_ca_for_agents_is_refused_by_name()
+    test_tls_a_client_ca_and_a_store_without_the_job_service_are_refused_by_name()
     test_an_ipv6_listen_address_is_refused_naming_its_flag()
     test_the_job_store_verb_is_refused_before_any_flag()
     print("test_refuse: PASS")

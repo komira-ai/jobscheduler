@@ -28,10 +28,16 @@ from http_server.dispatch import RequestDispatcher
 
 from js_config.address import SocketAddr
 from js_registry import HostView
-from js_server.metrics_route import answer_without_jobs
+from js_server.metrics_route import answer, answer_without_jobs
 from js_server.metrics_snapshot import PlacerViews
 from js_server_metrics import Build, HeadHolds, Process, Recorder, Work
 
+from std.memory import ArcPointer
+
+from clock import Clock
+from js_state import Store
+
+from .agents import Parts
 from .gate import Gate, Reply, phase_reply, sizes_reply
 
 
@@ -144,6 +150,67 @@ struct MetricsRoutes(RequestDispatcher):
             req.path,
             List[HostView](),
             PlacerViews(),
+            self.recorder,
+            self.process,
+            Work(UInt64(0), UInt64(0), None, List[HeadHolds]()),
+            self.build,
+        )
+        if answered.status == 404:
+            return HttpResponse.not_found()
+        return text_response(answered.status, answered.content_type, answered.body)
+
+
+struct JobMetricsRoutes[S: Store, C: Clock & Copyable](RequestDispatcher):
+    """The routes of `--metrics-listen` of a server that holds the job
+    tables: `/metrics`, which reads the tables, the registry's hosts and the
+    placer's views at each scrape."""
+
+    var bound: SocketAddr
+    """The listener's own address, the peer of every request."""
+    var parts: ArcPointer[Parts[Self.S, Self.C]]
+    """The job tables, the registry and the placer the scrape reads."""
+    var recorder: Recorder
+    """The counters the scrape writes."""
+    var process: Process
+    """The process's figures."""
+    var build: Build
+    """The program's version and commit."""
+
+    def __init__(
+        out self,
+        bound: SocketAddr,
+        parts: ArcPointer[Parts[Self.S, Self.C]],
+        recorder: Recorder,
+        process: Process,
+        build: Build,
+    ):
+        self.bound = bound.copy()
+        self.parts = parts.copy()
+        self.recorder = recorder.copy()
+        self.process = process.copy()
+        self.build = build.copy()
+
+    def dispatch[
+        RT: Runtime
+    ](
+        mut self, mut reactor: Reactor[RT.Sink], var req: HttpRequest
+    ) raises -> HttpResponse:
+        """Answers the scrape, or 404 or 405."""
+        if req.path != "/metrics":
+            return HttpResponse.not_found()
+        if not _is_get(req):
+            return not_allowed()
+        ref place = self.parts[].place
+        var views = PlacerViews()
+        views.curves = place.placer.curve_view()
+        views.memory = place.placer.memory_shadow_view()
+        views.telemetry = Optional(place.placer.telemetry())
+        var answered = answer(
+            Optional[SocketAddr](self.bound.copy()),
+            req.path,
+            place.server.jobs[],
+            place.server.registry.hosts(),
+            views^,
             self.recorder,
             self.process,
             Work(UInt64(0), UInt64(0), None, List[HeadHolds]()),

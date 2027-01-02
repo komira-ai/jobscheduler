@@ -22,7 +22,7 @@
 
 from std.sys import argv, exit
 
-from clock import Clock, MonotonicClock
+from clock import Clock
 
 from js_config.config import ServerConfig
 from js_config.numbers import LogLevel
@@ -30,7 +30,9 @@ from js_config.program import Refused, configure
 from js_config.refusal import StartupError
 from js_config.secret import HostFiles, SecretFiles
 from js_server_update_hook.verb import FdOutput, Output, is_verb, run_machine
+from js_state import SystemClock
 
+from .jobs import serve_with_jobs
 from .log import log
 from .refuse import refuse_unserved, refuse_verb
 from .serve import serve
@@ -109,6 +111,8 @@ def run_with[
     log(err, config.log_level, LogLevel.Info, "starting " + version)
     for warning in config.warnings:
         log(err, config.log_level, LogLevel.Warn, warning)
+    if config.job_listen:
+        return serve_with_jobs(config, version, clock.copy(), signals, out, err)
     return serve(config, version, clock.copy(), signals, out, err)
 
 
@@ -133,7 +137,7 @@ def main_program():
             HostFiles(),
             signals,
             SystemHook(),
-            MonotonicClock(),
+            SystemClock(),
             out,
             err,
         )

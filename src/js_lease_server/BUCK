@@ -3,11 +3,11 @@ load("@komira//tools/build/package:defs.bzl", "bundle_tarball", "mojo_bundle", "
 load("@komira//tools/build/package:oci_check.bzl", "oci_image_check")
 load("//:buildrules.lock.bzl", "PACKAGES")
 
-# The `js-lease-server` program, in Mojo (docs/design/mojo-jobscheduler.md, step J32): the command line and its
-# refusals by name (js_config and refuse.mojo), the verb `update-hook` (js_server_update_hook), the readiness route
-# (`--ready-listen`), `GET /healthz` on `--listen` and `GET /metrics` (`--metrics-listen`) over plain HTTP, the
-# signals and the drain. The library `js_lease_server` holds all of it; the binary `js-lease-server` only forwards
-# `main` to it. What it does not serve yet (the agents' routes, the job service, TLS, a store) is refused by name.
+# The `js-lease-server` program, in Mojo (docs/design/mojo-jobscheduler.md, steps J32 and J32a): the command line and
+# its refusals by name (js_config and refuse.mojo), the verb `update-hook` (js_server_update_hook), and, with the job
+# service, the store, the job tables, the agent routes, the job port, the tick loop, the passes and the callbacks
+# (README.md); the readiness, health and metrics routes, the signals and the drain. The library `js_lease_server`
+# holds all of it; the binary `js-lease-server` only forwards `main` to it.
 #
 # `buck2 build //src/js_lease_server:js_lease_server` runs every test of `test_srcs` and the examples of README.md,
 # and makes the package only once they all pass; `buck2 build //src/js_lease_server:js-lease-server` makes the program,
@@ -19,6 +19,7 @@ mojo_library(
     conda = False,
     # The full transitive closure of the Mojo libraries this package builds on.
     deps = [
+        "//src/js_agent_service:js_agent_service",
         "//src/js_alert:js_alert",
         "//src/js_callback:js_callback",
         "//src/js_caps:js_caps",
@@ -28,6 +29,7 @@ mojo_library(
         "//src/js_hostbook:js_hostbook",
         "//src/js_job_service:js_job_service",
         "//src/js_jobs:js_jobs",
+        "//src/js_jobs_suite:js_jobs_suite",
         "//src/js_placer:js_placer",
         "//src/js_proto:js_proto",
         "//src/js_provider_lambdalabs:js_provider_lambdalabs",
@@ -35,9 +37,11 @@ mojo_library(
         "//src/js_sched:js_sched",
         "//src/js_server:js_server",
         "//src/js_server_metrics:js_server_metrics",
+        "//src/js_server_passes:js_server_passes",
         "//src/js_server_update_hook:js_server_update_hook",
         "//src/js_sizing:js_sizing",
         "//src/js_state:js_state",
+        "//src/js_state_conformance:js_state_conformance",
         "//src/js_store:js_store",
         "//src/js_types:js_types",
         "//src/js_usage:js_usage",
@@ -101,6 +105,7 @@ mojo_library(
         "komira//third_party/s2n-tls:s2n",
     ],
     test_srcs = [
+        "tests/test_agent_routes.mojo",
         "tests/test_gate.mojo",
         "tests/test_program.mojo",
         "tests/test_refuse.mojo",

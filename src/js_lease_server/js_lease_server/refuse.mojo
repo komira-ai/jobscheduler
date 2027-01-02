@@ -1,22 +1,26 @@
 # =============================================================================
 # refuse.mojo: what this program does not serve, refused by name.
 #
-# The program serves the readiness route, the metrics route and `GET /healthz`
-# (docs/design/mojo-jobscheduler.md, section 5.2). A flag, or a key of the
-# configuration file, that asks for a part it does not serve is refused at the
-# start with `js-lease-server: <flag>: <what> is not served by this release yet;
-# the Rust release of js-lease-server serves it` and status 2, so a server whose
-# configuration asks for it stays on the Rust release:
+# A server started with the job service (`--job-listen`, or
+# `server.job_listen`) is the whole server: the store, the job tables, the
+# agent routes, the job port, the passes, the callbacks (`jobs.mojo`). One
+# started without it serves the readiness route, the metrics route and `GET
+# /healthz` (`serve.mojo`). A flag, or a key of the configuration file, that
+# asks for a part the program does not serve is refused at the start with
+# `js-lease-server: <flag>: <what> is not served by this release yet; the Rust
+# release of js-lease-server serves it` and status 2 (docs/design/
+# mojo-jobscheduler.md, section 5.2), so a server whose configuration asks for
+# it stays on the Rust release:
 #
-#   | asks for                      | named            | refused as                    |
-#   |-------------------------------|------------------|-------------------------------|
-#   | the verb `job-store`          | `job-store`      | the job-store cutover         |
-#   | the job service               | `--job-listen`   | the job service               |
-#   | the agents' own listener      | `server.agent_listen` | the agents' listener     |
-#   | TLS                           | `--tls-cert`     | TLS                           |
-#   | a client CA for agents        | `--agent-client-ca` | agent client certificates  |
-#   | a store                       | `--store`        | a store                       |
-#   | an IPv6 listen address        | the flag or key  | an IPv6 listen address        |
+#   | asks for                                  | named                 | refused as                                  |
+#   |-------------------------------------------|-----------------------|---------------------------------------------|
+#   | the verb `job-store`                      | `job-store`           | the job-store cutover                       |
+#   | an IPv6 listen address                    | the flag or key       | an IPv6 listen address                      |
+#   | the agents' own listener                  | `server.agent_listen` | the agents' own listener                    |
+#   | TLS with no client CA for agents          | `--tls-cert`          | TLS without agent client certificates       |
+#   | TLS, with no job service                  | `--tls-cert`          | TLS without the job service                 |
+#   | a client CA, with no job service          | `--agent-client-ca`   | agent client certificates without the job service |
+#   | a store, with no job service              | `--store`             | a store without the job service             |
 #
 # `--usage-db`, `--usage-off` and the other usage settings are accepted and have no effect: the program keeps no
 # usage, and the configuration cannot tell a default from a flag. The refusals that js_config already makes (`--pool-config`, the removed
@@ -56,13 +60,15 @@ def refuse_unserved(config: ServerConfig) raises StartupError:
         _ipv4_only(String("--metrics-listen"), config.metrics_listen.value())
     if config.ready_listen:
         _ipv4_only(String("--ready-listen"), config.ready_listen.value())
-    if config.job_listen:
-        raise not_served(String("--job-listen"), String("the job service"))
     if config.agent_listen:
         raise not_served(String("server.agent_listen"), String("the agents' own listener"))
+    if config.tls and not config.agent_client_ca:
+        raise not_served(String("--tls-cert"), String("TLS without agent client certificates"))
+    if config.job_listen:
+        return
     if config.tls:
-        raise not_served(String("--tls-cert"), String("TLS"))
+        raise not_served(String("--tls-cert"), String("TLS without the job service"))
     if config.agent_client_ca:
-        raise not_served(String("--agent-client-ca"), String("agent client certificates"))
+        raise not_served(String("--agent-client-ca"), String("agent client certificates without the job service"))
     if config.store:
-        raise not_served(String("--store"), String("a store"))
+        raise not_served(String("--store"), String("a store without the job service"))

@@ -27,16 +27,25 @@ from js_server.port import connection_limits
 comptime _Rt = BlockingRuntime[NoopSink]
 
 
-def bind_config(addr: SocketAddr, limits: Limits) raises -> HttpServerConfig:
-    """The configuration of a listener on the IPv4 address `addr` with the
-    server's `limits` (HTTP/2 stays off, as on the job port)."""
-    var config = HttpServerConfig.default_ephemeral()
+def ip_be_of(addr: SocketAddr) raises -> UInt32:
+    """The IPv4 address of `addr` in network byte order, as the listeners
+    bind it. Raises for an address that is not IPv4 (the start refuses those
+    before any listener is bound)."""
+    if not addr.is_ipv4():
+        raise Error("not an IPv4 address: " + addr.ip_text())
     var ip_be = UInt32(0)
     var shift = UInt32(0)
     for part in addr.ip_text().split("."):
         ip_be |= UInt32(atol(String(part))) << shift
         shift += 8
-    config.bind_addr_be = ip_be
+    return ip_be
+
+
+def bind_config(addr: SocketAddr, limits: Limits) raises -> HttpServerConfig:
+    """The configuration of a listener on the IPv4 address `addr` with the
+    server's `limits` (HTTP/2 stays off, as on the job port)."""
+    var config = HttpServerConfig.default_ephemeral()
+    config.bind_addr_be = ip_be_of(addr)
     config.port = addr.port()
     config.h2_prior_knowledge = False
     config.limits = connection_limits(limits)

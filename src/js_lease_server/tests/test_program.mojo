@@ -98,19 +98,20 @@ def test_a_bad_flag_goes_to_stderr_with_status_2() raises:
 
 
 def test_an_unserved_flag_is_refused_by_name_with_status_2() raises:
-    """A start that asks for the job service is refused naming `--job-listen`
-    before any handler is installed or any address printed."""
+    """A start that asks for a store with no job service is refused naming
+    `--store` before any handler is installed or any address printed."""
     var signals = ScriptedSignals(0)
     var out = StringOutput()
     var err = StringOutput()
     var extra = List[String]()
-    extra.append("--job-listen")
-    extra.append("127.0.0.1:0")
+    extra.append("--store")
+    extra.append("/p/store")
+    extra.append("--allow-sqlite-store")
     assert_equal(_run(start_args(extra), signals, out, err), 2)
     assert_equal(
         err.text,
-        "js-lease-server: --job-listen: the job service is not served by this release yet; the Rust release of"
-        " js-lease-server serves it\n",
+        "js-lease-server: --store: a store without the job service is not served by this release yet; the Rust"
+        " release of js-lease-server serves it\n",
     )
     assert_equal(out.text, "")
     assert_false(signals.installed)
