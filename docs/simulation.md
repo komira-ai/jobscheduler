@@ -292,7 +292,7 @@ build compiles (`#[cfg(test)]` items and test module files). The test
 `cargo test -p xtask --test determinism` runs it on the tree on every pull request, beside
 the layering test, and fails when `CRATES` is not exactly the crates the cell links.
 
-Each entry of the allow-list, `ALLOWED` in the same file, names a file, the item the site
+Each entry of the allow-list, `ALLOWED` (`crates/xtask/src/determinism/allowed.rs`), names a file, the item the site
 is inside (`SystemClock::now`: an `impl` block's type, then the function), the token and
 how many sites (lines) of that item it allows, with a reason: the production clock or random source behind a port the cell fills with
 its own, or code a cell run never reaches. A failure names each site no entry allows, as

@@ -34,13 +34,14 @@ use js_cpu_replay::runs::{Host, Run, RunEnd, Runs};
 use js_sched_placer::sizes::ColdSize;
 use js_types::{CpuSeries, MemorySeries};
 
+use placement::costs::{Costs, Part};
 use placement::gate::{self, HELD, OVER_MEMORY, Tolerance};
 use placement::measure::{Report, at_age, utc};
 use placement::recorded::{
     CANCELLED_BASELINE, ENGINE_BASELINE, EVENING_BASELINE, GIB, INCIDENT_BASELINE, NIGHT_BASELINE,
     SERVER_MEMORY,
 };
-use placement::replay::{MIB, Settings, replay};
+use placement::replay::{MIB, Settings, replay, replay_costed};
 
 #[test]
 fn each_baseline_names_every_figure_the_gate_holds() {
@@ -177,6 +178,91 @@ fn a_placer_that_books_far_below_what_runs_hold_packs_hosts_past_their_memory() 
             .to_string()
             .contains("stretches above capacity:\n  host-"),
         "{report}"
+    );
+}
+
+/// The steps of the replay's loop, in the order its costs list them.
+const LOOP_STEPS: [&str; 9] = [
+    "1 ends",
+    "2 arrivals",
+    "3 starts",
+    "4 beats",
+    "5 pass",
+    "5 placed",
+    "5 watch",
+    "6 measure",
+    "7 sweep",
+];
+
+/// Asserts where a replay's costs put its steps and its passes' work: the 600 steps of 5 s before
+/// the opening (10 minutes before the window, an hour in) are the teach part's and the rest the
+/// window's; each step of the loop ran once a step in each part, and each step ran one pass; the
+/// passes walked no job before the opening, where no run of the window had arrived, and walked
+/// the window's jobs from it, whose 20 placements the digest counts; and what it reports is what
+/// [`replay`] reports. Catches a step counted in the other part, a loop step timed twice or not at
+/// all, and the passes' work before the opening left in the window's (or the window's lost).
+#[test]
+fn a_replays_costs_count_its_steps_and_its_passes_before_and_from_its_opening() {
+    let runs = runs_of(small_runs(), burst_of_large_runs());
+    let (report, costs) = replay_costed(&runs, MADE_UP);
+    assert_eq!(report.to_string(), replay(&runs, MADE_UP).to_string());
+    assert_eq!(report.placements.count, 20);
+    assert_eq!(costs.teach.steps, 600);
+    assert!(costs.window.steps > 0);
+    for part in [&costs.teach, &costs.window] {
+        let steps: Vec<(&str, u64)> = part
+            .loop_nanos
+            .iter()
+            .map(|(step, (count, _))| (*step, *count))
+            .collect();
+        assert_eq!(steps, LOOP_STEPS.map(|step| (step, part.steps)));
+        assert_eq!(part.placer.counts.get("pass"), Some(&part.steps));
+        assert!(part.placer.nanos.contains_key("pass"));
+    }
+    let taught = costs.teach.placer.counts.get("walk.jobs");
+    assert_eq!(taught.copied().unwrap_or(0), 0);
+    let walked = costs.window.placer.counts.get("walk.jobs");
+    assert!(walked.is_some_and(|jobs| *jobs >= 20), "{walked:?}");
+}
+
+/// Asserts the table a part's costs print, on made-up times: each step of the loop with its runs
+/// and its time in seconds to the millisecond, each phase of the passes with its runs and its
+/// time, a count of items with no time, and the teach part before the window's, each under its
+/// heading. Catches a count printed as a time, a time not in seconds, and the parts swapped.
+#[test]
+fn a_replays_costs_print_each_step_and_phase_with_its_runs_and_seconds() {
+    let mut teach = Part {
+        steps: 2,
+        ..Part::default()
+    };
+    teach.loop_nanos.insert("1 ends", (2, 1_500_000_000));
+    teach.loop_nanos.insert("5 pass", (2, 2_000_000));
+    teach.placer.counts.insert("pass", 2);
+    teach.placer.nanos.insert("pass", 1_999_999);
+    teach.placer.counts.insert("walk.jobs", 7);
+    let costs = Costs {
+        teach,
+        window: Part::default(),
+    };
+    assert_eq!(
+        costs.to_string(),
+        "where the replay's time went, before the opening (the passes learn):\n\
+         2 steps\n\
+         | step of the loop | runs | s |\n\
+         |---|---:|---:|\n\
+         | 1 ends | 2 | 1.500 |\n\
+         | 5 pass | 2 | 0.002 |\n\
+         | phase of a pass | runs or items | s |\n\
+         |---|---:|---:|\n\
+         | pass | 2 | 0.002 |\n\
+         | walk.jobs | 7 |  |\n\
+         \n\
+         where the replay's time went, from the opening (the passes place):\n\
+         0 steps\n\
+         | step of the loop | runs | s |\n\
+         |---|---:|---:|\n\
+         | phase of a pass | runs or items | s |\n\
+         |---|---:|---:|\n"
     );
 }
 
