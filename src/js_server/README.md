@@ -15,7 +15,7 @@ CPUs, and a blocking pool that may grow to 512 threads. This one starts fixed la
 
 | Module | What it holds |
 |---|---|
-| `js_server.server` | `Server`: the start, which makes the lanes; `sizes` and `start_line`, read from the lanes; `drain` |
+| `js_server.server` | `Server`: the start, which makes the lanes (`Server.over_shared` makes one over a store the job tables share); `sizes` and `start_line`, read from the lanes; `drain` |
 | `js_server.lanes` | `LaneSizes`, `start_line`, the lane names and `SERVICE_TASKS` |
 | `js_server.drain` | `Drain` and `Running`: the running requests, which a drain waits for and cuts |
 | `js_server.callbacks` | the delivery of completion callbacks: `pass_with`, `Delivery`, `Deliverers`, `store_addresses`, `start_callbacks`, `CallbackSend` and its production form `SenderSend` |
@@ -24,7 +24,7 @@ CPUs, and a blocking pool that may grow to 512 threads. This one starts fixed la
 | `js_server.testing` | `HostCa` and `HostLeaf`: for tests, a CA and the host certificates of each shape it issues in memory (`shapes`), so none is kept in the repository |
 | `js_server.poller` | `Poller`, `Placing`, `PollerLoop`, `run`, `run_put_off`, `poked_pass`, `poll`, `PassWork`, `place_on_lane`: the placement poller (`crates/js-lease-server/src/poller.rs`) and the part of its pass that runs on the Pass lane |
 | `js_server.testing_poller` | `FakePlacing`: for tests, agents that queue jobs, place them in a pass and keep taints, on a clock the test moves |
-| `js_server.port` | `JobPort`: the job port, komira's HTTP/1.1 server with the bearer check and the JSON gateway behind it; `connection_limits`, `Counted` |
+| `js_server.port` | `JobPort`: the job port, komira's server with the bearer check and the JSON gateway behind it on HTTP/1.1 and the gRPC binding on HTTP/2 with prior knowledge; `connection_limits`, `Counted`, `CountedGrpc` |
 | `js_server.metrics_snapshot` | `Snapshot`, `JobsSeen`, `HostSeen`, `PlacerViews`, `read_jobs`, `placer_views`, `combine`: what a scrape reads of the job tables, the registry's hosts and the placer |
 | `js_server.metrics_render` | `render`: the text of a scrape, the families in Rust order (the recorder's are written by js_server_metrics) |
 | `js_server.metrics_placement` | `write_placement`: the placement families of the telemetry and the hosts' reports |
@@ -60,11 +60,15 @@ the layers `job_api::gateway_over` puts on it): komira's `HttpServer` on the job
 job port does not have), `js_job_service.bearer.Bearer` in the user slot (a request with no client's token is
 answered 401 with an empty body before the gateway sees it) and `js_gateway.Gateway` as the dispatcher.
 
-**The port serves HTTP/1.1 and not gRPC.** `h2_prior_knowledge` is off, and this is decided: gRPC is not served until
-komira's gRPC seam carries the request's metadata (the `authorization` header the bearer check reads) and the status
-details, and never without the bearer check. An HTTP/2 request would only reach komira's canned answer of its router,
-past the bearer check and the gateway. The gRPC binding of the job service waits for that seam; the service's
-`dispatch(caller, path, body)` is what it will call.
+**One port serves HTTP/1.1 and gRPC.** `h2_prior_knowledge` is on, as in the Rust `serve_both`: a plaintext connection
+that starts with the HTTP/2 preface is served as h2, and any other as HTTP/1.1. The gRPC half is a `GrpcDispatch` the
+port is given (`G`; the server's is `js_job_service.grpc.JobGrpc`). komira's h2 serve loop runs no middleware chain, so
+`G` makes the bearer check itself, on the `authorization` metadata the seam now passes, and answers a call with no
+client's token (or a wrong one) UNAUTHENTICATED with an empty message; a refused call's status details reach the
+client in `grpc-status-details-bin`. A gRPC call holds a place of the server's `Drain` while `G` answers it
+(`CountedGrpc`), as a request does. What is not ported: an h2 request of a JSON content type reaches `G` (komira's seam
+hands it the h2 JSON types), which answers 401 without a token and 415 with one, where the Rust port serves the JSON
+gateway on h2 too.
 
 The limits of the server (`js_config.config.Limits`) map onto komira's `ConnectionLimits` (`connection_limits`):
 
@@ -81,7 +85,7 @@ The limits of the server (`js_config.config.Limits`) map onto komira's `Connecti
 komira's limits are off at 0 where a Rust limit of 0 is a timeout already out, so a limit of 0 ms is 1 ns, and a limit
 too long to count in nanoseconds is `UInt64.MAX`.
 
-Each request holds a place of the server's `Drain` while its handler runs (`Counted`), so `Drain.running()` reads the
+Each request holds a place of the server's `Drain` while its handler runs (`Counted`, and `CountedGrpc` for a gRPC call), so `Drain.running()` reads the
 requests in flight. What a drain waits for is the connection: komira's drain has no request counter, a request is
 answered inside the step that reads it, and a drain that begins between steps never finds one half done. `JobPort.drain`
 begins the drain of the server and of komira's (no new connection, an idle connection closed, a busy one answers once
@@ -176,6 +180,62 @@ def main() raises:
     )
     assert_equal(server.sizes().store, 3)
     assert_equal(server.start_line("1.2.3"), "js-lease-server: starting 1.2.3: workers 2, store 3, listen 1, pass 1")
+    assert_equal(server.drain(ManualClock()), 0)
+```
+
+## A start over a store the job tables share
+
+`Server.over_shared` starts the lanes over a store the job tables hold too: the store lane's calls and theirs go to
+the one store, and the lane has the sessions it was given. The task, store-call and lane-work types do nothing, as
+above.
+
+```mojo module
+from std.memory import ArcPointer
+from std.testing import assert_equal
+from async_rt.runtime.io_lane import IoWork
+from async_rt.work_stealing.step_io import StepIo
+from async_rt.work_stealing.task_cell import StealableTask, TaskStep
+from clock import ManualClock
+from js_config.config import Limits
+from js_server.server import Server
+from js_state import Fake, Flaw, Store
+from js_store.lane import StoreCall
+
+
+struct Request(StealableTask):
+    comptime Output = Int
+
+    def __init__(out self):
+        pass
+
+    def step(mut self, mut io: StepIo) -> TaskStep[Int]:
+        return TaskStep[Int].done(0)
+
+    def __deinit__(deinit self):
+        pass
+
+
+struct Call(StoreCall):
+    def __init__(out self):
+        pass
+
+    def call[S: Store](mut self, store: S) raises:
+        pass
+
+
+struct Work(IoWork):
+    def __init__(out self):
+        pass
+
+    def run(mut self) raises:
+        pass
+
+
+def main() raises:
+    var shared = ArcPointer[Fake](Fake.with_flaw(ManualClock(), Flaw.NONE))
+    var server = Server[Request, Fake, Call, Work].over_shared(Limits.default(), shared, 8, Optional[Int](2))
+    assert_equal(server.sizes().store, 8)
+    assert_equal(server.start_line("1.2.3"), "js-lease-server: starting 1.2.3: workers 2, store 8, listen 1, pass 1")
     assert_equal(server.drain(ManualClock()), 0)
 ```
 

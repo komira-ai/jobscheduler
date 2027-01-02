@@ -39,6 +39,8 @@
 # queued, then end.
 # =============================================================================
 
+from std.memory import ArcPointer
+
 from clock import Clock
 from js_config.config import Limits
 from js_state import Store
@@ -64,6 +66,11 @@ from js_server.lanes import (
 )
 
 comptime _NS_PER_MS = UInt64(1_000_000)
+
+
+def _tasks(limits: Limits) -> Int:
+    """The tasks the runtime holds: one per connection and `SERVICE_TASKS`."""
+    return Int(limits.max_connections) + SERVICE_TASKS
 
 
 struct Server[T: StealableTask, S: Store, C: StoreCall, W: IoWork](Movable):
@@ -93,7 +100,31 @@ struct Server[T: StealableTask, S: Store, C: StoreCall, W: IoWork](Movable):
         """Starts the lanes: the runtime's workers (`worker_threads`, or the
         CPUs the process may use), `sessions` store sessions, and the Listen
         and Pass lanes. Raises what the part that refuses its size raises."""
-        var tasks = Int(limits.max_connections) + SERVICE_TASKS
+        # Every task, and the one thread of each of the two lanes below, may
+        # wait on the store at once.
+        var lane = StoreLane[Self.S, Self.C](store^, sessions, _tasks(limits) + 2)
+        self = Self._start(limits, lane^, worker_threads)
+
+    @staticmethod
+    def over_shared(
+        limits: Limits,
+        store: ArcPointer[Self.S],
+        sessions: Int,
+        worker_threads: Optional[Int],
+    ) raises -> Self:
+        """Starts the lanes as the constructor does, over `store`, a store the
+        job tables hold too: the store lane's calls and theirs go to the one
+        store and its one set of sessions. Raises as the constructor does."""
+        var lane = StoreLane[Self.S, Self.C](shared=store, sessions=sessions, waiting=_tasks(limits) + 2)
+        return Self._start(limits, lane^, worker_threads)
+
+    @staticmethod
+    def _start(
+        limits: Limits,
+        var store: StoreLane[Self.S, Self.C],
+        worker_threads: Optional[Int],
+    ) raises -> Self:
+        var tasks = _tasks(limits)
         var runtime = WorkStealingRuntime[Self.T](
             WorkStealingConfig(
                 blocking_queue=BLOCKING_QUEUE,
@@ -105,20 +136,38 @@ struct Server[T: StealableTask, S: Store, C: StoreCall, W: IoWork](Movable):
                 worker_threads=worker_threads,
             )
         )
-        # Every task, and the one thread of each of the two lanes below, may
-        # wait on the store at once.
-        var store_lane = StoreLane[Self.S, Self.C](store^, sessions, tasks + 2)
         var listen = FixedLane[Self.W](LISTEN_LANE, 1, 2)
         var placement = FixedLane[Self.W](PASS_LANE, 1, 2)
+        # A timeout too long to count in nanoseconds waits without a limit.
+        var drain_ns = UInt64.MAX
+        if limits.drain_timeout_ms <= UInt64.MAX // _NS_PER_MS:
+            drain_ns = limits.drain_timeout_ms * _NS_PER_MS
+        return Self(
+            runtime=runtime^,
+            store=store^,
+            listen=listen^,
+            placement=placement^,
+            requests=Drain(),
+            _drain_ns=drain_ns,
+        )
+
+    def __init__(
+        out self,
+        *,
+        var runtime: WorkStealingRuntime[Self.T],
+        var store: StoreLane[Self.S, Self.C],
+        var listen: FixedLane[Self.W],
+        var placement: FixedLane[Self.W],
+        var requests: Drain,
+        _drain_ns: UInt64,
+    ):
+        """The server of the given lanes (`_start`)."""
         self.runtime = runtime^
-        self.store = store_lane^
+        self.store = store^
         self.listen = listen^
         self.placement = placement^
-        self.requests = Drain()
-        # A timeout too long to count in nanoseconds waits without a limit.
-        self._drain_ns = UInt64.MAX
-        if limits.drain_timeout_ms <= UInt64.MAX // _NS_PER_MS:
-            self._drain_ns = limits.drain_timeout_ms * _NS_PER_MS
+        self.requests = requests^
+        self._drain_ns = _drain_ns
 
     def sizes(self) -> LaneSizes:
         """The size of each lane, read from the lanes."""

@@ -5,7 +5,7 @@ flags (on komira's `cli_flags`), its `--config` file and its pool file (`--agent
 Every flag and key of the Rust release is known, and every refusal and warning is the Rust release's, word for word.
 A refusal of a flag or a key names it, and the process exits with status 2, the status of a bad flag. A part this
 release does not serve yet (an elastic pool, a `[budget]` that holds a provider kind, `[[machine_provider]]`, `[[platform]]`, a live-log sink, an
-alert webhook, a Postgres store) is refused by name, the same way, so a server whose configuration asks for one stays
+alert webhook) is refused by name, the same way, so a server whose configuration asks for one stays
 on the Rust release.
 
 A duration is a `UInt64` of milliseconds. A module per part, and a name is imported from its module.
@@ -70,6 +70,50 @@ from js_config.refusal import EXIT_REFUSED, StartupError
 assert_equal(String(StartupError.at("server.listen", "required")), "server.listen: required")
 assert_equal(String(StartupError.new("--tick", "must be a positive duration")), "--tick: must be a positive duration")
 assert_equal(EXIT_REFUSED, 2)
+```
+
+## The store setting
+
+`--store` (or `server.store`) names a file of one line: `sqlite:<absolute path>` (taken only with the SQLite gate,
+`--allow-sqlite-store` or `server.allow_sqlite_store`), or `postgres://...` or `postgresql://...`. A `StoreSetting`
+is the SQLite file (`sqlite_path`) or, when `is_postgres()`, the connection (`postgres`: js_state's `PostgresConfig`,
+parsed at configuration time and named `js-lease-server`, so the caller opens the store with it as it is). A URL that
+does not parse is refused as `--store: <file>: the connection URL does not parse`, and no refusal and no printing of
+the setting ever shows the URL.
+
+```mojo module
+from std.testing import assert_equal, assert_true
+from js_config.refusal import BadValue
+from js_config.secret import SecretFiles
+from js_config.store import store_from_flags
+
+
+struct One(SecretFiles, Copyable, Movable):
+    var text: String
+
+    def __init__(out self, text: String):
+        self.text = text
+
+    def read_private(self, path: String) raises BadValue -> List[UInt8]:
+        var bytes = List[UInt8]()
+        bytes.extend(self.text.as_bytes())
+        return bytes^
+
+    def read_plain(self, path: String) raises BadValue -> String:
+        return self.text.copy()
+
+
+def main() raises:
+    var store = store_from_flags(String("/etc/js/store"), False, One("postgres://svc@db.example/state\n")).value().copy()
+    assert_true(store.is_postgres())
+    assert_equal(store.postgres.value().application_name(), "js-lease-server")
+
+    var said = String()
+    try:
+        _ = store_from_flags(String("/etc/js/store"), False, One("postgres://svc@db.example:port/state\n"))
+    except e:
+        said = String(e)
+    assert_equal(said, "--store: /etc/js/store: the connection URL does not parse")
 ```
 
 ## The store file the update hook reads

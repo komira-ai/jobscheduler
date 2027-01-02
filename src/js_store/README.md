@@ -8,7 +8,7 @@ the calls were made.
 
 | Module | What it holds |
 |---|---|
-| `js_store.lane` | `StoreLane`, the store and its lane of session threads; `StoreCall`, a call to the store; `StoreWait`, a caller's claim on a call; `DEFAULT_SESSIONS` (8, the Rust store's) |
+| `js_store.lane` | `StoreLane`, the store and its lane of session threads (over a store of its own, or over one the job tables share: `StoreLane(shared=...)`); `StoreCall`, a call to the store; `StoreWait`, a caller's claim on a call; `DEFAULT_SESSIONS` (8, the Rust store's) |
 | `js_store.names` | `StoreNames`: whether a refusal names `--store` or `server.store` |
 | `js_store.server_store` | `ServerStore`, the store the server's state is kept in, open; `open_sqlite` (writer lock tried once, file made owner-only, store opened under the lock) and `open_postgres`; `owner_only` |
 | `js_store.job_open` | `open_kept` (the job tables in the state store) and `open_beside` (the SQLite file `<state file>.jobs`); `JobStoreSetup`, `Opened`, `SUFFIX` |

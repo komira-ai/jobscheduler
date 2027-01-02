@@ -146,6 +146,22 @@ def test_a_store_call_waits_for_a_free_session_and_the_lane_does_not_grow() rais
     assert_equal(lane.sessions(), 2)
 
 
+def test_a_lane_over_a_shared_store_writes_to_the_store_its_other_holders_read() raises:
+    """A lane made over a store another holder keeps: a call's write through
+    the lane is what the other holder reads, and a key the holder wrote is
+    what the call counts (both go to the one store, not a copy of it)."""
+    var counts = ArcPointer(_Counts())
+    var shared = ArcPointer[Fake](_fake())
+    if not shared[].txn(Txn().put("k/held", "v", Cond.any())).is_ok():
+        raise Error("the holder's put was refused")
+    var lane = StoreLane[Fake, _Put](shared=shared, sessions=1, waiting=2)
+    var wait = lane.submit(_Put(counts, "k/lane"))
+    var done = wait.wait()
+    assert_equal(done.held, 2)
+    assert_equal(len(shared[].scan_prefix("k/")), 2)
+    assert_equal(lane.sessions(), 1)
+
+
 def test_the_default_session_count_is_the_stores_eight() raises:
     """`DEFAULT_SESSIONS` is the Rust store's 8 sessions, and a lane made
     with it has 8 threads, one per session."""
@@ -223,6 +239,7 @@ def test_a_lane_of_fewer_than_one_session_or_waiting_call_is_refused() raises:
 
 def main() raises:
     test_a_store_call_waits_for_a_free_session_and_the_lane_does_not_grow()
+    test_a_lane_over_a_shared_store_writes_to_the_store_its_other_holders_read()
     test_the_default_session_count_is_the_stores_eight()
     test_a_call_that_raises_hands_its_error_back_and_its_session_serves_the_next()
     test_a_call_past_the_waiting_bound_is_refused_and_adds_no_session()

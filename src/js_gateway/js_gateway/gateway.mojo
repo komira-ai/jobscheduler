@@ -67,6 +67,19 @@ struct Gateway[S: Store, I: IdSource, A: Admission, K: Clock](CtxRequestDispatch
         """Serves `req` as the caller the bearer middleware left in `ctx`."""
         return self._answer(req, caller_of(ctx))
 
+    def answer_as(
+        mut self,
+        caller: Optional[Caller],
+        method: String,
+        path: String,
+        query: String,
+        body: List[UInt8],
+    ) -> HttpResponse:
+        """Serves a request of `method` on `path` with the query string
+        `query` (no leading `?`) and `body`, as `caller`: for a listener that
+        read the request and ran the bearer check itself."""
+        return serve(self._calls, self._schema, self._bindings, caller, method, path, query, body)
+
     def _answer(mut self, req: HttpRequest, caller: Optional[Caller]) -> HttpResponse:
         return serve(
             self._calls,

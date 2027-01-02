@@ -25,7 +25,10 @@
 #     is never reached;
 #   * the refusal reaches a client that sent its body and shut its sending
 #     side;
-#   * an HTTP/2 preface is not served as HTTP/2 and reaches no dispatcher;
+#   * an HTTP/2 preface is served as HTTP/2 (the server answers with its
+#     SETTINGS frame, no HTTP/1.1 answer) and reaches no HTTP dispatcher
+#     (this replaces the case that held it refused, h2 being off before the
+#     gRPC binding; the wire cases of gRPC are in test_port_wire.mojo);
 #   * with one slot a second connection is not accepted until the first ends;
 #   * a connection that sends no head is dropped once the header timeout has
 #     passed;
@@ -36,7 +39,9 @@
 #     server's drain, and with a drain timeout out cuts the connection that
 #     still holds a half-sent request, returning only when no connection is
 #     left, and counting the one it cut;
-#   * `Counted` holds a place on the chain-less path too.
+#   * `Counted` holds a place on the chain-less path too, and `CountedGrpc`
+#     holds one for a gRPC call (unary or streaming) and gives `G`'s clock and
+#     kinds.
 # =============================================================================
 
 from std.memory import ArcPointer
@@ -55,6 +60,14 @@ from async_rt.runtime.blocking_runtime import BlockingRuntime
 from atomic_alias import AtomicI64
 from clock import Clock, ManualClock
 from http_core.codec.types import HttpRequest, HttpResponse
+from http_core.transport.grpc_emit import (
+    GRPC_KIND_UNARY,
+    GrpcDispatch,
+    GrpcResponse,
+    GrpcStreamDispatch,
+    GrpcStreamResponse,
+)
+from http_core.transport.grpc_metadata import GrpcMetadata
 from http_server.dispatch import CtxRequestDispatcher
 from http_server.middleware import RequestContext
 from http_server.server import HttpServerConfig
@@ -66,7 +79,7 @@ from js_config.config import Limits
 from js_job_service.bearer import caller_of
 from js_job_service.testing import TOKEN_CI, TOKEN_OPS, clients
 from js_server.drain import Drain
-from js_server.port import Counted, JobPort, connection_limits
+from js_server.port import Counted, CountedGrpc, JobPort, connection_limits
 
 comptime _Rt = BlockingRuntime[NoopSink]
 comptime _POLL_US = Int32(2_000)
@@ -128,13 +141,58 @@ struct _Probe(CtxRequestDispatcher):
         return HttpResponse.ok(String("probe"))
 
 
+struct _GrpcProbe(GrpcDispatch, GrpcStreamDispatch):
+    """Answers OK with an empty body, and notes how many places of the drain
+    were held while it ran; its clock reads 42."""
+
+    var seen: ArcPointer[_Seen]
+    var requests: Drain
+
+    def __init__(out self, seen: ArcPointer[_Seen], requests: Drain):
+        self.seen = seen.copy()
+        self.requests = requests.copy()
+
+    def dispatch_grpc(
+        mut self,
+        path: String,
+        content_type: String,
+        metadata: GrpcMetadata,
+        request_body: List[UInt8],
+    ) -> GrpcResponse:
+        _ = self.seen[].calls.fetch_add(Int64(1))
+        self.seen[].running.store(Int64(self.requests.running()))
+        return GrpcResponse(
+            List[UInt8](), UInt16(200), UInt8(0), String(), String("application/grpc"), True
+        )
+
+    def grpc_now_ns(self) -> UInt64:
+        return UInt64(42)
+
+    def dispatch_grpc_stream(
+        mut self,
+        path: String,
+        content_type: String,
+        kind: UInt8,
+        metadata: GrpcMetadata,
+        request_body: List[UInt8],
+    ) -> GrpcStreamResponse:
+        _ = self.seen[].calls.fetch_add(Int64(1))
+        self.seen[].running.store(Int64(self.requests.running()))
+        return GrpcStreamResponse.unimplemented()
+
+    def grpc_stream_kind(self, path: String) -> UInt8:
+        if path == "/s":
+            return UInt8(1)
+        return GRPC_KIND_UNARY
+
+
 # =============================================================================
 # One port, and the clients of one thread.
 # =============================================================================
 
 
 struct _Link(Movable):
-    var port: JobPort[_Probe, ManualClock]
+    var port: JobPort[_Probe, _GrpcProbe, ManualClock]
     var clock: ManualClock
     var seen: ArcPointer[_Seen]
     var requests: Drain
@@ -143,11 +201,12 @@ struct _Link(Movable):
         var clock = ManualClock()
         var seen = ArcPointer[_Seen](_Seen())
         var requests = Drain()
-        self.port = JobPort[_Probe, ManualClock](
+        self.port = JobPort[_Probe, _GrpcProbe, ManualClock](
             limits,
             HttpServerConfig.default_ephemeral(),
             clients(),
             _Probe(seen.copy(), requests),
+            _GrpcProbe(seen.copy(), requests),
             clock.copy(),
             requests,
         )
@@ -370,15 +429,43 @@ def test_a_refusal_before_the_body_reaches_a_client_that_half_closed() raises:
     assert_equal(Int(link.seen[].calls.load()), 0)
 
 
-def test_an_http2_preface_is_not_served_as_http2() raises:
+def test_an_http2_preface_is_served_as_http2_and_reaches_no_http_dispatcher() raises:
+    """The server answers the preface with its SETTINGS frame (type 4), not
+    with an HTTP/1.1 answer, and the HTTP dispatcher is never reached."""
     var link = _Link(Limits.default())
     var client = _Client(link.port.local_port())
     client.send("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
-    _serve(link, client, 1)
-    var text = client.text()
-    assert_true(text.startswith("HTTP/1.1 "), text)
-    assert_false(text.startswith("HTTP/1.1 200"), text)
+    for _ in range(_STEPS):
+        _ = link.port.step(_POLL_US)
+        client.pull()
+        if len(client.got) >= 9 or client.eof:
+            break
+    assert_true(len(client.got) >= 9, "the server sent a frame")
+    assert_equal(Int(client.got[3]), 4)
+    assert_equal(client.answers(), 0)
     assert_equal(Int(link.seen[].calls.load()), 0)
+
+
+def test_counted_grpc_holds_a_place_for_each_call_and_gives_the_clock_and_kinds_of_the_dispatcher() raises:
+    var seen = ArcPointer[_Seen](_Seen())
+    var requests = Drain()
+    var counted = CountedGrpc[_GrpcProbe](_GrpcProbe(seen, requests), requests)
+    var none = GrpcMetadata()
+    var answered = counted.dispatch_grpc("/u", "application/grpc", none, List[UInt8]())
+    assert_equal(Int(answered.grpc_status), 0)
+    assert_equal(Int(seen[].running.load()), 1)
+    assert_equal(requests.running(), 0)
+    var streamed = counted.dispatch_grpc_stream("/s", "application/grpc", UInt8(1), none, List[UInt8]())
+    assert_equal(Int(streamed.grpc_status), 12)
+    assert_equal(Int(seen[].running.load()), 1)
+    assert_equal(requests.running(), 0)
+    assert_equal(counted.grpc_now_ns(), UInt64(42))
+    assert_equal(Int(counted.grpc_stream_kind("/s")), 1)
+    assert_equal(Int(counted.grpc_stream_kind("/u")), Int(GRPC_KIND_UNARY))
+    requests.begin()
+    var late = counted.dispatch_grpc("/u", "application/grpc", none, List[UInt8]())
+    assert_equal(Int(late.grpc_status), 0)
+    assert_equal(Int(seen[].running.load()), 0)
 
 
 def test_counted_holds_a_place_on_the_chainless_path_too() raises:
@@ -551,8 +638,10 @@ def main() raises:
     print("test_a_token_that_is_no_clients_and_a_header_that_is_no_bearer_are_401: PASS")
     test_a_refusal_before_the_body_reaches_a_client_that_half_closed()
     print("test_a_refusal_before_the_body_reaches_a_client_that_half_closed: PASS")
-    test_an_http2_preface_is_not_served_as_http2()
-    print("test_an_http2_preface_is_not_served_as_http2: PASS")
+    test_an_http2_preface_is_served_as_http2_and_reaches_no_http_dispatcher()
+    print("test_an_http2_preface_is_served_as_http2_and_reaches_no_http_dispatcher: PASS")
+    test_counted_grpc_holds_a_place_for_each_call_and_gives_the_clock_and_kinds_of_the_dispatcher()
+    print("test_counted_grpc_holds_a_place_for_each_call_and_gives_the_clock_and_kinds_of_the_dispatcher: PASS")
     test_counted_holds_a_place_on_the_chainless_path_too()
     print("test_counted_holds_a_place_on_the_chainless_path_too: PASS")
     test_a_connection_holds_a_slot_and_no_slot_means_no_accept()

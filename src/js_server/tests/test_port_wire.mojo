@@ -1,6 +1,8 @@
 # =============================================================================
-# test_port_wire.mojo: the job port with the JSON gateway over a job service,
-# called by komira's `http_client` on loopback.
+# test_port_wire.mojo: the job port with the JSON gateway and the gRPC binding
+# over a job service, called on loopback by komira's `http_client` (HTTP/1.1)
+# and by js_client's `JobClient` (gRPC over HTTP/2 with prior knowledge), both
+# on the one port.
 #
 # The port of the cases of crates/js-lease-server/src/job_api/wiring_tests.rs
 # that concern the port (the gateway is the only transport served, and its
@@ -21,12 +23,22 @@
 #     `{"error":"unknown-job"}`: a job is not told apart from one that does
 #     not exist;
 #   * once the client is done, a drain of the port ends its idle connection,
-#     cuts nothing and leaves no connection open.
+#     cuts nothing and leaves no connection open;
+#   * over gRPC on the same port, a call with a client's token is answered
+#     (a submit, and the read of the job it made), one with a wrong token is
+#     UNAUTHENTICATED (the client's `TOKEN` error, code 16) and one with no
+#     token is `[grpc:16]` with an empty message (the Rust layer's text), the
+#     job of another client is NOT_FOUND `unknown-job`, a second submit of a
+#     job id with another job is ALREADY_EXISTS with the refusal's text, and an HTTP/1.1
+#     request is still served on that port after the gRPC calls (the status
+#     details of a refusal are held at the binding: test_grpc.mojo of
+#     js_job_service; komira's client keeps only a status's code and text).
 # =============================================================================
 
 from std.memory import ArcPointer, Pointer
-from std.testing import assert_equal, assert_true
+from std.testing import assert_equal, assert_false, assert_true
 
+from async_rt.cancellation.token import CancellationToken
 from async_rt.ops.waker_sink import NoopSink
 from async_rt.runtime.blocking_runtime import BlockingRuntime
 from atomic_alias import AtomicI64
@@ -36,26 +48,35 @@ from http_client.body import BytesBody
 from http_client.client import HttpClient, build_request_with_body
 from http_client.header_map import HeaderMap
 from http_client.url import Url
+from grpc import CallOptions, GrpcClient, ProtocolGrpcProto
 from http_core.codec.types import HttpMethod
 from http_core.transport.kernel_tcp import KernelTcpConnector
 from http_server.server import HttpServerConfig
+from libc.at_calls import at_cwd, mkdirat
+from libc.file_calls import fchmod
+from libc.posix_io import RawWriteFd
+from runtime_paths import test_tmpdir
 
+from js_client import JobClient, JobError
 from js_config.clients import Client, ClientClass, Clients, Role
 from js_config.config import Limits
 from js_gateway import Gateway
 from js_jobs import JobStore, RandomIds
+from js_proto.service import GetJobRequest
 from js_state import Fake, Flaw
 
+from js_job_service.grpc import JobGrpc
 from js_job_service.service import JobService
 from js_job_service.submit import SubmitCtx
-from js_job_service.testing import CEILING_NS, START_NS, Fixed, client_of
+from js_job_service.testing import CEILING_NS, START_NS, Fixed, client_of, submit_request, wire
 from js_server.drain import Drain
 from js_server.port import JobPort
 
 comptime _Store = Fake
 comptime _Service = JobService[_Store, RandomIds, Fixed, ManualClock]
 comptime _G = Gateway[_Store, RandomIds, Fixed, ManualClock]
-comptime _Port = JobPort[_G, ManualClock]
+comptime _Grpc = JobGrpc[_Store, RandomIds, Fixed, ManualClock, ManualClock]
+comptime _Port = JobPort[_G, _Grpc, ManualClock]
 
 comptime _POLL_US = Int32(5_000)
 # A bound on the steps of the server's loop, so a client that never finishes
@@ -75,7 +96,7 @@ def _clients() -> Clients:
     return Clients(each^, List[ClientClass](), List[String]())
 
 
-def _gateway() raises -> _G:
+def _service() raises -> ArcPointer[_Service]:
     var clock = ManualClock(START_NS)
     var store = ArcPointer[_Store](Fake.with_flaw(clock.copy(), Flaw.NONE))
     var opened = Optional[JobStore[_Store, RandomIds]]()
@@ -86,7 +107,21 @@ def _gateway() raises -> _G:
     var jobs = ArcPointer[JobStore[_Store, RandomIds]](opened.take())
     var ctx = SubmitCtx[Fixed](CEILING_NS, Fixed(True))
     var service = _Service(jobs^, ManualClock(), Optional[SubmitCtx[Fixed]](ctx^))
-    return _G(ArcPointer[_Service](service^))
+    return ArcPointer[_Service](service^)
+
+
+def _port(clock: ManualClock, requests: Drain) raises -> _Port:
+    """The job port over one service, for the gateway and the gRPC binding."""
+    var service = _service()
+    return _Port(
+        Limits.default(),
+        HttpServerConfig.default_ephemeral(),
+        _clients(),
+        _G(service.copy()),
+        _Grpc(service^, _clients(), clock.copy()),
+        clock.copy(),
+        requests,
+    )
 
 
 # =============================================================================
@@ -243,14 +278,7 @@ struct _Calls(_ClientLeg):
 def test_the_port_serves_the_gateway_behind_one_bearer_check() raises:
     var clock = ManualClock()
     var requests = Drain()
-    var port = _Port(
-        Limits.default(),
-        HttpServerConfig.default_ephemeral(),
-        _clients(),
-        _gateway(),
-        clock.copy(),
-        requests,
-    )
+    var port = _port(clock, requests)
     var calls = _Calls(port.local_port())
     var loop = _ServeLoop(port^)
     _serve_while(loop, calls)
@@ -262,6 +290,131 @@ def test_the_port_serves_the_gateway_behind_one_bearer_check() raises:
     assert_true(requests.draining())
 
 
+# =============================================================================
+# gRPC on the same port
+# =============================================================================
+
+
+def _token_file(name: String, token: String) raises -> String:
+    """A token file of mode 0600 in this test's scratch directory."""
+    var dir = test_tmpdir() + "/port_wire"
+    _ = mkdirat(at_cwd(), dir, 0o700)
+    var path = dir + "/" + name
+    var file = RawWriteFd.open_truncate(path)
+    file.write_bytes((token + "\n").as_bytes())
+    fchmod(file.raw(), 0o600)
+    file.close()
+    return path^
+
+
+def _client(port: UInt16, name: String, token: String) raises -> JobClient:
+    return JobClient.connect(
+        "http://127.0.0.1:" + String(Int(port)),
+        _token_file(name, token),
+        Optional[String](),
+        20,
+    )
+
+
+struct _GrpcCalls(_ClientLeg):
+    var port: UInt16
+
+    def __init__(out self, port: UInt16):
+        self.port = port
+
+    def run(mut self) raises:
+        self._a_call_with_the_clients_token_is_answered()
+        self._a_wrong_token_is_unauthenticated()
+        self._no_token_is_unauthenticated_with_an_empty_message()
+        self._the_job_of_another_client_is_unknown()
+        self._a_second_submit_of_a_job_id_is_refused()
+        self._an_http_request_is_still_served_on_the_port()
+
+    def _a_call_with_the_clients_token_is_answered(mut self) raises:
+        var client = _client(self.port, "conformance", String(TOKEN_CONFORMANCE))
+        var made = client.submit_job(submit_request(wire("j1")))
+        assert_equal(made.job.value().id, "j1")
+        var read = client.get_job(GetJobRequest(job_id="j1"))
+        assert_equal(read.job.value().id, "j1")
+
+    def _a_wrong_token_is_unauthenticated(mut self) raises:
+        var client = _client(self.port, "wrong", String("not-a-clients-token-0123456789"))
+        var failed = False
+        try:
+            _ = client.get_job(GetJobRequest(job_id="j1"))
+        except e:
+            failed = True
+            assert_equal(e.kind, JobError.TOKEN)
+            assert_equal(e.code, 16)
+            assert_equal(e.message(), "the server refused the token (unauthenticated)")
+        assert_true(failed, "the call must fail")
+
+    def _no_token_is_unauthenticated_with_an_empty_message(mut self) raises:
+        var http = HttpClient[KernelTcpConnector].with_defaults(KernelTcpConnector.new())
+        var origin = Url.parse("http://127.0.0.1:" + String(Int(self.port)) + "/")
+        var grpc = GrpcClient[KernelTcpConnector](http^, origin^, True)
+        var rt = BlockingRuntime[NoopSink].new(NoopSink(_placeholder=UInt8(0)))
+        ref reactor = rt.reactor()
+        var cancel = CancellationToken.new()
+        var text = String()
+        try:
+            _ = grpc.unary_call[BlockingRuntime[NoopSink], ProtocolGrpcProto](
+                "/jobscheduler.v1.JobService/GetJob", Span(List[UInt8]()), CallOptions(), 0, reactor, cancel
+            )
+        except e:
+            text = String(e)
+        assert_equal(String(text.strip()), "[grpc:16]")
+
+    def _the_job_of_another_client_is_unknown(mut self) raises:
+        var client = _client(self.port, "another", String(TOKEN_ANOTHER))
+        var failed = False
+        try:
+            _ = client.get_job(GetJobRequest(job_id="j1"))
+        except e:
+            failed = True
+            assert_equal(e.kind, JobError.REJECTED)
+            assert_equal(e.message(), "unknown-job (not-found)")
+        assert_true(failed, "the call must fail")
+
+    def _a_second_submit_of_a_job_id_is_refused(mut self) raises:
+        var client = _client(self.port, "conformance", String(TOKEN_CONFORMANCE))
+        var other = wire("j1")
+        other.command = String("other")
+        var failed = False
+        try:
+            _ = client.submit_job(submit_request(other))
+        except e:
+            failed = True
+            assert_equal(e.kind, JobError.REJECTED)
+            assert_equal(e.code, 6)
+            assert_true(e.message().endswith(" (already-exists)"), e.message())
+            assert_false(e.may_have_acted())
+        assert_true(failed, "the call must fail")
+
+    def _an_http_request_is_still_served_on_the_port(mut self) raises:
+        var token = Optional[String](String(TOKEN_CONFORMANCE))
+        var read = _call(self.port, HttpMethod.get(), "/v1/jobs/j1", token, String(""))
+        assert_equal(read.status, 200)
+        assert_true(read.body.find('"id":"j1"').or_else(-1) >= 0, read.body)
+        var none = _call(self.port, HttpMethod.get(), "/v1/jobs/j1", None, String(""))
+        assert_equal(none.status, 401)
+        assert_equal(none.body, "")
+
+
+def test_the_port_serves_grpc_and_http_on_one_port_behind_one_bearer_check() raises:
+    var clock = ManualClock()
+    var requests = Drain()
+    var port = _port(clock, requests)
+    var calls = _GrpcCalls(port.local_port())
+    var loop = _ServeLoop(port^)
+    _serve_while(loop, calls)
+    assert_equal(requests.running(), 0)
+    assert_equal(loop.port.drain(clock.copy(), _POLL_US), 0)
+    assert_equal(loop.port.connections(), 0)
+
+
 def main() raises:
     test_the_port_serves_the_gateway_behind_one_bearer_check()
     print("test_the_port_serves_the_gateway_behind_one_bearer_check: PASS")
+    test_the_port_serves_grpc_and_http_on_one_port_behind_one_bearer_check()
+    print("test_the_port_serves_grpc_and_http_on_one_port_behind_one_bearer_check: PASS")

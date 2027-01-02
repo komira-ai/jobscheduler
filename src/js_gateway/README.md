@@ -11,7 +11,7 @@ as JSON with the route's status, or an error `{"error", "field", "reason"}` that
 
 | Module | What it holds |
 | --- | --- |
-| `gateway` | `Gateway`, the dispatcher: `dispatch_with_ctx` serves as the context's caller, `dispatch` with none. |
+| `gateway` | `Gateway`, the dispatcher: `dispatch_with_ctx` serves as the context's caller, `dispatch` with none; `answer_as` serves a request another listener read, as the caller it checked. |
 | `serve` | The router: `Template`, the match of a path (a custom verb and more literals first), 404 and 405 with `Allow`, the 64 KiB `BODY_LIMIT`, the call and its response with the keys in order. |
 | `input`, `check` | A request message from the path, the query and the body: the checks (set by the path, set twice, exact integers), the decoding, the field to blame, and the id checks. |
 | `text`, `jsonx` | Percent-decoding with the UTF-8 rule, the job id grammar, members in key order, exact 64-bit integers. |
@@ -35,6 +35,42 @@ var answer = Answer.of_status(CallStatus(GRPC_STATUS_NOT_FOUND, String("unknown-
 assert_equal(answer.status, 404)
 assert_equal(answer.body(), '{"error":"unknown-job"}')
 assert_equal(Int(answer_of(CallStatus.unknown_job()).status), 404)
+```
+
+## A request another listener read
+
+`answer_as` serves a request that a listener of its own read and whose bearer it checked, as the caller that check
+named: here the client `ci` submits a job and reads it back.
+
+<!-- mojo-hidden from std.testing import assert_equal -->
+```mojo
+from std.memory import ArcPointer
+from clock import ManualClock
+from js_jobs import JobStore, RandomIds
+from js_state import Fake, Flaw
+from js_job_service.caller import identify
+from js_job_service.service import JobService
+from js_job_service.submit import SubmitCtx
+from js_job_service.testing import CEILING_NS, START_NS, TOKEN_CI, Fixed, clients
+from js_gateway import Gateway
+
+var store = ArcPointer[Fake](Fake.with_flaw(ManualClock(START_NS), Flaw.NONE))
+var jobs = ArcPointer[JobStore[Fake, RandomIds]](JobStore[Fake, RandomIds].new(store.copy(), RandomIds()))
+var ctx = Optional[SubmitCtx[Fixed]](SubmitCtx[Fixed](CEILING_NS, Fixed(True)))
+var service = ArcPointer[JobService[Fake, RandomIds, Fixed, ManualClock]](
+    JobService[Fake, RandomIds, Fixed, ManualClock](jobs^, ManualClock(), ctx^)
+)
+var gateway = Gateway[Fake, RandomIds, Fixed, ManualClock](service^)
+
+var ci = identify(clients(), String(TOKEN_CI).as_bytes())
+var spec = String(
+    '{"spec":{"jobId":"j1","image":"team/app@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",'
+    + '"command":"run","needs":{"cpuMillis":"1500","memoryBytes":"1073741824"},"wallLimitSeconds":600}}'
+)
+var submitted = gateway.answer_as(ci, "POST", "/v1/jobs", "", List[UInt8](spec.as_bytes()))
+assert_equal(Int(submitted.status), 201)
+var read = gateway.answer_as(ci, "GET", "/v1/jobs/j1", "", List[UInt8]())
+assert_equal(Int(read.status), 200)
 ```
 
 ## Differences from the Rust crate

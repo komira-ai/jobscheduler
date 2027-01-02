@@ -46,6 +46,12 @@
 # once. komira has no wait for a socket to take more bytes, so a blocked
 # write polls again after `_WRITE_TICK_MS`.
 #
+# The listener serves any `Routes` (js_agent_service.routes): each request is
+# handed to `Routes.serve` on the connection's thread, with its method, path,
+# query, body and the host the client certificate names (none without one).
+# The agent routes over the registry (`AgentRoutes`) are one; a server with
+# job tables brings its own.
+#
 # `reload` swaps the server's certificate and key for the connections
 # accepted after it (komira's `ServerTls.swap`, which also reads the client CA
 # again); a reload that fails changes nothing. The TLS state sits behind a
@@ -74,16 +80,18 @@ from http_core.tls import (
     tls_init,
 )
 from js_config.config import Limits
-from js_registry import Placer, SessionSource
 from js_server.drain import Drain, Running
 from js_server.host_cert import host_of
 from js_types.ids import HostId
 from sync import Condvar, SpinMutex
 
 from .refused import Reply
-from .routes import AgentRoutes, BODY_LIMIT, Request
+from .routes import BODY_LIMIT, Request, Routes
 
 
+comptime AUTHORIZATION: StaticString = "authorization"
+"""The header a request's `authorization` is read from (the parser's header
+names are lowercase)."""
 comptime ACCEPT_THREAD: StaticString = "js-agent-acc"
 """The name of the accept thread."""
 comptime CONNECTION_LANE: StaticString = "js-agent-conn"
@@ -143,16 +151,24 @@ def _reason(status: Int) -> StaticString:
     return "Error"
 
 
+def _names(headers: String, name: String) -> Bool:
+    """Whether the header lines `headers` (each ending `\\r\\n`) hold one
+    named `name`, in the case it is written in."""
+    return headers.startswith(name + ":") or ("\r\n" + name + ":") in headers
+
+
 def answer_text(reply: Reply, close: Bool) -> String:
-    """The HTTP/1.1 answer of `reply`: its status line, `Content-Type` when it
-    has a body, `Content-Length`, its headers, `Allow: POST` on a 405 and
-    `Connection: close` when `close`."""
+    """The HTTP/1.1 answer of `reply`: its status line, `Content-Type:
+    application/json` when it has a body and its headers name no type of
+    their own, `Content-Length`, its headers, `Allow: POST` on a 405 whose
+    headers name no `Allow` of their own, and `Connection: close` when
+    `close`."""
     var text = "HTTP/1.1 " + String(reply.status) + " " + String(_reason(reply.status)) + "\r\n"
-    if reply.body.byte_length() > 0:
+    if reply.body.byte_length() > 0 and not _names(reply.headers, "Content-Type"):
         text += "Content-Type: application/json\r\n"
     text += "Content-Length: " + String(reply.body.byte_length()) + "\r\n"
     text += reply.headers
-    if reply.status == 405:
+    if reply.status == 405 and not _names(reply.headers, "Allow"):
         text += "Allow: POST\r\n"
     if close:
         text += "Connection: close\r\n"
@@ -179,10 +195,10 @@ struct _Tls(Movable):
         self.tls = tls^
 
 
-struct _Shared[P: Placer, S: SessionSource, C: Clock & Copyable](Copyable, Movable):
+struct _Shared[R: Routes, C: Clock & Copyable](Copyable, Movable):
     """What the accept thread and every connection share."""
 
-    var routes: AgentRoutes[Self.P, Self.S, Self.C]
+    var routes: Self.R
     var limits: Limits
     var clock: Self.C
     var requests: Drain
@@ -191,7 +207,7 @@ struct _Shared[P: Placer, S: SessionSource, C: Clock & Copyable](Copyable, Movab
 
     def __init__(
         out self,
-        routes: AgentRoutes[Self.P, Self.S, Self.C],
+        routes: Self.R,
         limits: Limits,
         clock: Self.C,
         requests: Drain,
@@ -263,10 +279,10 @@ def _tick(outcome: UInt8) -> Int:
     return _WRITE_TICK_MS if outcome == TLS_OUTCOME_BLOCKED_ON_WRITE else _TICK_MS
 
 
-struct _Connection[P: Placer, S: SessionSource, C: Clock & Copyable](IoWork):
+struct _Connection[R: Routes, C: Clock & Copyable](IoWork):
     """One accepted connection, served on a thread of the connection lane."""
 
-    var shared: _Shared[Self.P, Self.S, Self.C]
+    var shared: _Shared[Self.R, Self.C]
     var socket: Optional[TcpStream]
     var tls: Optional[TlsConnection]
     var places: ArcPointer[_Places]
@@ -276,7 +292,7 @@ struct _Connection[P: Placer, S: SessionSource, C: Clock & Copyable](IoWork):
 
     def __init__(
         out self,
-        shared: _Shared[Self.P, Self.S, Self.C],
+        shared: _Shared[Self.R, Self.C],
         var socket: TcpStream,
         var tls: TlsConnection,
         var place: Running,
@@ -424,8 +440,14 @@ struct _Connection[P: Placer, S: SessionSource, C: Clock & Copyable](IoWork):
                     body.append(self.pending[i])
                 self._drop_pending(length)
             served += 1
+            var authorization = head.request.headers.get(String(AUTHORIZATION), String())
             var request = Request(
-                method_name(head.request.method), head.request.path.copy(), body^, too_large
+                method_name(head.request.method),
+                head.request.path.copy(),
+                body^,
+                too_large,
+                head.request.query_string.copy(),
+                authorization^,
             )
             var reply = self.shared.routes.serve(request, host)
             var close = (
@@ -438,21 +460,21 @@ struct _Connection[P: Placer, S: SessionSource, C: Clock & Copyable](IoWork):
                 return
 
 
-struct _Accept[P: Placer, S: SessionSource, C: Clock & Copyable](ThreadBody):
+struct _Accept[R: Routes, C: Clock & Copyable](ThreadBody):
     """The accept thread: it owns the listening socket and the connection
     lane."""
 
-    var shared: _Shared[Self.P, Self.S, Self.C]
+    var shared: _Shared[Self.R, Self.C]
     var listener: Optional[TcpListener]
     var tls: ArcPointer[_Tls]
-    var lane: FixedLane[_Connection[Self.P, Self.S, Self.C]]
+    var lane: FixedLane[_Connection[Self.R, Self.C]]
 
     def __init__(
         out self,
-        shared: _Shared[Self.P, Self.S, Self.C],
+        shared: _Shared[Self.R, Self.C],
         var listener: TcpListener,
         tls: ArcPointer[_Tls],
-        var lane: FixedLane[_Connection[Self.P, Self.S, Self.C]],
+        var lane: FixedLane[_Connection[Self.R, Self.C]],
     ):
         self.shared = shared.copy()
         self.listener = Optional[TcpListener](listener^)
@@ -507,7 +529,7 @@ struct _Accept[P: Placer, S: SessionSource, C: Clock & Copyable](ThreadBody):
             # The lane has a thread for every place, so it takes the call; a
             # call it handed back would close the connection as it is dropped.
             _ = self.lane.submit(
-                _Connection[Self.P, Self.S, Self.C](self.shared, socket^, tls^, place.take(), slot^, fd), UInt64.MAX
+                _Connection[Self.R, Self.C](self.shared, socket^, tls^, place.take(), slot^, fd), UInt64.MAX
             )
         except:
             pass
@@ -522,12 +544,12 @@ struct _Accept[P: Placer, S: SessionSource, C: Clock & Copyable](ThreadBody):
             cell.mutex.unlock()
 
 
-struct AgentListener[P: Placer, S: SessionSource, C: Clock & Copyable](Movable):
+struct AgentListener[R: Routes, C: Clock & Copyable](Movable):
     """The agent listener, accepting from its start until `stop`, or until
     the first connection that comes after the drain began. A listener
     dropped without `stop` leaves its accept thread running until then."""
 
-    var _thread: Optional[NamedThread[_Accept[Self.P, Self.S, Self.C]]]
+    var _thread: Optional[NamedThread[_Accept[Self.R, Self.C]]]
     var _stop: ArcPointer[AtomicI32]
     var _open: ArcPointer[_Open]
     var _tls: ArcPointer[_Tls]
@@ -536,13 +558,13 @@ struct AgentListener[P: Placer, S: SessionSource, C: Clock & Copyable](Movable):
     def __init__(
         out self,
         *,
-        var _thread: NamedThread[_Accept[Self.P, Self.S, Self.C]],
+        var _thread: NamedThread[_Accept[Self.R, Self.C]],
         _stop: ArcPointer[AtomicI32],
         _open: ArcPointer[_Open],
         _tls: ArcPointer[_Tls],
         _port: UInt16,
     ):
-        self._thread = Optional[NamedThread[_Accept[Self.P, Self.S, Self.C]]](_thread^)
+        self._thread = Optional[NamedThread[_Accept[Self.R, Self.C]]](_thread^)
         self._stop = _stop
         self._open = _open
         self._tls = _tls
@@ -550,7 +572,7 @@ struct AgentListener[P: Placer, S: SessionSource, C: Clock & Copyable](Movable):
 
     @staticmethod
     def start(
-        routes: AgentRoutes[Self.P, Self.S, Self.C],
+        routes: Self.R,
         requests: Drain,
         limits: Limits,
         clock: Self.C,
@@ -558,27 +580,28 @@ struct AgentListener[P: Placer, S: SessionSource, C: Clock & Copyable](Movable):
         port: UInt16,
         cert_pem: String,
         key_pem: String,
-        client_ca: String,
+        client_ca: Optional[String],
     ) raises -> Self:
         """Listens on `ip_be`:`port` (0: a port the kernel picks), serving
-        `cert_pem` with `key_pem` and asking clients for a certificate that
-        chains to the PEM file `client_ca`, and starts the accept thread and
-        the connection lane. Raises what the TLS setup, the socket or a lane
+        `cert_pem` with `key_pem`, asking clients for a certificate that
+        chains to the PEM file `client_ca` when one is given (none: no client
+        certificate is asked for), and starts the accept thread and the
+        connection lane. Raises what the TLS setup, the socket or a lane
         refuses."""
         tls_init()
         var alpn: List[String] = ["http/1.1"]
-        var tls = ArcPointer(_Tls(ServerTls(cert_pem, key_pem, alpn, Optional[String](client_ca))))
+        var tls = ArcPointer(_Tls(ServerTls(cert_pem, key_pem, alpn, client_ca)))
         var listener = TcpListener.bind(ip_be, port, _BACKLOG)
         var bound = listener.local_port()
         var most = max(Int(limits.max_connections), 1)
-        var lane = FixedLane[_Connection[Self.P, Self.S, Self.C]](
+        var lane = FixedLane[_Connection[Self.R, Self.C]](
             String(CONNECTION_LANE), most, _power_of_two_at_least(most)
         )
-        var shared = _Shared[Self.P, Self.S, Self.C](routes, limits, clock, requests)
+        var shared = _Shared[Self.R, Self.C](routes, limits, clock, requests)
         var stop = shared.stop
         var open = shared.open
-        var thread = NamedThread[_Accept[Self.P, Self.S, Self.C]](
-            String(ACCEPT_THREAD), _Accept[Self.P, Self.S, Self.C](shared, listener^, tls, lane^)
+        var thread = NamedThread[_Accept[Self.R, Self.C]](
+            String(ACCEPT_THREAD), _Accept[Self.R, Self.C](shared, listener^, tls, lane^)
         )
         return Self(_thread=thread^, _stop=stop, _open=open, _tls=tls, _port=bound)
 

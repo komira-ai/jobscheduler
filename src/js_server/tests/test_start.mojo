@@ -14,6 +14,8 @@
 #     copied from what it was asked for: a start with other counts writes
 #     those, and each lane has that many threads;
 #   * the line itself, from given sizes;
+#   * a server over a store the job tables share (`Server.over_shared`) has
+#     the sessions it was given;
 #   * a start with no session or no worker is refused by name, with the text
 #     of the part that refuses it.
 #
@@ -21,6 +23,7 @@
 # host the test runs on.
 # =============================================================================
 
+from std.memory import ArcPointer
 from std.testing import assert_equal, assert_false, assert_true
 
 from clock import ManualClock
@@ -111,6 +114,19 @@ def test_the_sizes_on_the_line_are_read_from_the_lanes_the_start_made() raises:
     )
 
 
+def test_a_server_over_a_shared_store_sizes_its_store_lane_as_given() raises:
+    """A server over a store the job tables hold too: its store lane has the
+    sessions it was given, and the line names them (js_store's lane test
+    holds that the lane writes to the shared store itself)."""
+    var shared = ArcPointer[Fake](_fake())
+    var server = _Started.over_shared(Limits.default(), shared, DEFAULT_SESSIONS, Optional[Int](2))
+    assert_equal(server.store.sessions(), 8)
+    assert_equal(
+        server.start_line("3.1.0"),
+        "js-lease-server: starting 3.1.0: workers 2, store 8, listen 1, pass 1",
+    )
+
+
 def test_the_line_of_given_sizes() raises:
     """The line, from sizes given to it."""
     assert_equal(
@@ -140,6 +156,7 @@ def test_a_start_with_no_session_or_no_worker_is_refused_by_name() raises:
 def main() raises:
     test_the_start_line_names_the_size_of_each_lane()
     test_the_sizes_on_the_line_are_read_from_the_lanes_the_start_made()
+    test_a_server_over_a_shared_store_sizes_its_store_lane_as_given()
     test_the_line_of_given_sizes()
     test_a_start_with_no_session_or_no_worker_is_refused_by_name()
     print("test_start: PASS")

@@ -16,10 +16,9 @@
 #   - a message that does not decode is INTERNAL (tonic maps a prost decode
 #     error to INTERNAL, whose message is the error's text).
 #
-# The gRPC binding itself (a komira `GrpcDispatch` conformer) is not written in
-# this step: komira's h2 seam passes no request headers, so no
-# bearer token reaches a handler. The service exposes `dispatch(caller, path,
-# body)` so the binding is a thin adapter later.
+# The gRPC binding itself is `js_job_service.grpc` (a komira `GrpcDispatch` conformer):
+# it names the caller from the `authorization` metadata and calls `dispatch(caller,
+# path, body)`, which takes and gives the message's bytes without the envelope.
 #
 # Differences from the Rust code:
 #

@@ -12,6 +12,9 @@
 #   POST /v1/agent/dispatch   checks the session as a heartbeat would, then
 #                             answers 409 `dispatch-not-served`.
 #
+# `Routes` is what the listener serves (`AgentRoutes` is one): a request
+# (method, path, query, body) and the certificate's host in, a `Reply` out.
+#
 # Every route needs the host certificate the connection presented: without
 # one the answer is 401 `host-certificate-required`, before anything else
 # (the method, the path, the limit, the body). With one, a path that is no
@@ -64,9 +67,9 @@ comptime _NO_CACHE: StaticString = "Cache-Control: no-store\r\nPragma: no-cache\
 
 
 struct Request(Movable):
-    """One request as the listener read it: its method, its path (without the
-    query) and its body, or that the body was longer than `BODY_LIMIT` and
-    was not read."""
+    """One request as the listener read it: its method, its path and query
+    string, its `Authorization` header, and its body, or that the body was
+    longer than `BODY_LIMIT` and was not read."""
 
     var method: String
     """The method: `POST`, `GET`, or `OTHER` for the rest."""
@@ -77,15 +80,45 @@ struct Request(Movable):
     var too_large: Bool
     """Whether the body was longer than `BODY_LIMIT`."""
 
-    def __init__(out self, var method: String, var path: String, var body: List[UInt8], too_large: Bool):
-        """The request of the given parts."""
+    var query: String
+    """The query string: the text after the `?` of the request target, empty
+    when it has none."""
+    var authorization: String
+    """The value of the `Authorization` header, empty when it has none."""
+
+    def __init__(
+        out self,
+        var method: String,
+        var path: String,
+        var body: List[UInt8],
+        too_large: Bool,
+        var query: String = String(),
+        var authorization: String = String(),
+    ):
+        """The request of the given parts (no query and no `Authorization`
+        by default)."""
         self.method = method^
         self.path = path^
         self.body = body^
         self.too_large = too_large
+        self.query = query^
+        self.authorization = authorization^
 
 
-struct AgentRoutes[P: Placer, S: SessionSource, C: Clock & Copyable](Copyable, Movable):
+trait Routes(Copyable, Movable, Deinitable):
+    """What a listener serves: the answer to each request.
+
+    `serve` is called on a connection thread, concurrently with the other
+    connections, so an implementation's shared state must be thread-safe.
+    Copies of the routes share that state."""
+
+    def serve(self, request: Request, host: Optional[HostId]) -> Reply:
+        """The answer of `request` on a connection whose client certificate
+        named `host` (none: it presented no certificate)."""
+        ...
+
+
+struct AgentRoutes[P: Placer, S: SessionSource, C: Clock & Copyable](Routes):
     """The agent routes over a registry, with the hello rate limit. Copies
     share the registry and the limit."""
 

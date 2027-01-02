@@ -7,10 +7,8 @@
 # The port of crates/js-lease-server/src/sched/engine_rig.rs (`T0`, `GIB`,
 # `pool`, `hello_of`, `Rig`, `rig`, `rig_of`, `reading`), of the fixtures of
 # crates/js-lease-server/src/sched/wiring_tests.rs (`JOIN`, `config_of`,
-# `config_booted`) and of the part of `assemble_placed`
-# (crates/js-lease-server/src/agents.rs) and `placer`, `settings_of` and
-# `split` (crates/js-lease-server/src/config/placement.rs) that builds the
-# registry, the placer and the server's pass from an `AgentSetup`.
+# `config_booted`). The registry, the placer and the server's pass are built
+# by `assembly.assemble`, as the program builds them.
 #
 # Differences from the Rust code:
 # - The flags are read by `js_config` over files served from memory (`_Files`:
@@ -39,41 +37,31 @@
 from std.memory import ArcPointer
 
 from clock import ManualClock
-from js_config.config import AgentSetup, ServerConfig
+from js_config.config import ServerConfig
 from js_config.flags import read_flags
 from js_config.from_flags import config_from_flags, refuse_before_config
-from js_config.numbers import Curves as ConfigCurves
-from js_config.pool_settings import PoolSettings, WholeNode
 from js_config.secret import SecretFiles
 from js_config.refusal import BadValue
-from js_jobs import JobId, JobSpec, Needs, NewJob, RandomIds
-from js_jobs._log import LogField, LogLevel, LogSink
-from js_jobs_suite.interfere import Interfere
+from js_jobs import JobId, Needs, NewJob, RandomIds
+from js_jobs._log import LogSink
 from js_jobs_suite.shared import Shared
-from js_placer.engine import Settings
-from js_placer.curves import CurveSettings
 from js_placer.log import PlaceLog
 from js_placer.placer import SchedPlacer
-from js_placer.sizes_base import ColdCpuOn, ColdMemoryOn, ColdSize
 from js_placer.sizes_class import Curves
-from js_registry import PoolConfig, Registry, SequentialSessions
+from js_registry import Registry, SequentialSessions
 from js_registry.credential import Credential
 from js_registry.testing import hello as said_hello
-from js_sched import Backfill, LoadConfig
-from js_sched.headroom import MemoryPercent
-from js_sched.ordered import OrderedMap as SchedMap
 from js_state import Flaw
 from js_state_conformance import FakeBackend
-from js_types import HostId, ProviderId, Resources, TextMap
-from js_whole import WholeNodeConfig
+from js_types import ProviderId, Resources, TextMap
 from js_wire import Heartbeat, Hello, NodeLoad as Wire, Phase
 
-from .job_pass import PassServer
-from .limits import JobLimits
+from .assembly import assemble, pool_config_of, settings_of
+from .metrics import PassMetrics
 from .place import PlaceServer, place_jobs
 from .rank import static_then
 from .testing import spec
-from .testing_rig import Session, Tables, Under
+from .testing_rig import Tables, Under
 
 comptime T0: UInt64 = 1_000_000
 """The time the clock starts at, in milliseconds."""
@@ -183,109 +171,6 @@ def reading(seq: UInt64, cores: UInt64, working_set: UInt64) -> Wire:
     clock, with the host busy at `cores` thousandths of a core on average since
     the start and a working set of `working_set` bytes."""
     return Wire(seq, seq * 5_000_000, seq * 5 * cores * 1_000, working_set)
-
-
-def _whole_of(whole: WholeNode) -> WholeNodeConfig:
-    """The whole-node settings of the pool file as the registry holds them."""
-    return WholeNodeConfig(
-        max_whole_node=whole.max_whole_node.copy(),
-        max_draining=whole.max_draining,
-        max_whole_node_per_consumer=whole.max_whole_node_per_consumer.copy(),
-        keep_for_ordinary=whole.keep_for_ordinary,
-        allow_last_capable=whole.allow_last_capable,
-        drain_after_ms=whole.drain_after_ms,
-        drain_deadline_ms=whole.drain_deadline_ms.copy(),
-        reserve_backoff_ms=whole.reserve_backoff_ms,
-        max_reserve_attempts=whole.max_reserve_attempts,
-        prepare_timeout_ms=whole.prepare_timeout_ms,
-        max_replace=whole.max_replace,
-        regain_grace_ms=whole.regain_grace_ms,
-    )
-
-
-def pool_config_of(settings: PoolSettings) raises -> PoolConfig:
-    """The pool the registry serves for the pool `settings` the configuration
-    holds."""
-    var config: PoolConfig
-    if settings.max_machines:
-        config = PoolConfig.new(
-            settings.name.copy(),
-            settings.class_.copy(),
-            settings.shape.copy(),
-            Int(settings.max_machines.value()),
-        )
-    else:
-        config = PoolConfig.uncapped(settings.name.copy(), settings.class_.copy(), settings.shape.copy())
-    config = config^.with_timing(settings.heartbeat_interval_ms, settings.grace_ms)
-    config = config^.with_lost_retention(settings.lost_retention_ms)
-    config = config^.with_memory_percent(settings.memory_percent)
-    if settings.exec:
-        config = config^.with_exec(settings.exec.value())
-    if settings.whole_node:
-        config = config^.with_whole_node(_whole_of(settings.whole_node.value()))
-    if settings.share_class:
-        config = config^.with_share_class(settings.share_class.value().copy())
-    if settings.places_by_hello:
-        config = config^.placing_by_hello()
-    return config^
-
-
-def _cold_memory_on(setup: AgentSetup) -> ColdMemoryOn:
-    var entries = SchedMap[String, UInt64]()
-    for entry in setup.cold_memory_on:
-        entries.insert(entry.os.copy(), entry.value)
-    return ColdMemoryOn.new(entries^)
-
-
-def _cold_cpu_on(setup: AgentSetup) -> ColdCpuOn:
-    var entries = SchedMap[String, UInt64]()
-    for entry in setup.cold_cpu_on:
-        entries.insert(entry.os.copy(), entry.value)
-    return ColdCpuOn.new(entries^)
-
-
-def _curves_of(mode: ConfigCurves) -> Curves:
-    if mode == ConfigCurves.On:
-        return Curves.On
-    if mode == ConfigCurves.Shadow:
-        return Curves.Shadow
-    return Curves.Off
-
-
-def settings_of(setup: AgentSetup, memory: MemoryPercent) -> Settings:
-    """The engine's settings from the server's configuration: the backfill
-    setting, the load settings (the CPU slack, the pack limit and the scoring
-    settings given), the share `memory` of each host's memory, the cold size
-    and the curves mode."""
-    var backfill = Backfill.default()
-    if setup.backfill.bounds_enforced:
-        backfill = Backfill.enforced(setup.backfill.max_job_wall_ms * 1_000_000)
-    backfill = backfill.with_margin(setup.backfill.margin_ms * 1_000_000)
-    var load = LoadConfig()
-    load.s_cpu_permille = setup.load.cpu_slack.above_permille
-    load.pack_limit_permille = setup.load.pack_limit.permille
-    if setup.load.score_balance:
-        load.score_balance = setup.load.score_balance.value()
-    if setup.load.score_slack_tolerance_ppm:
-        load.score_slack_tol_ppm = UInt64(setup.load.score_slack_tolerance_ppm.value())
-    if setup.load.key_share_percent:
-        load.key_share_percent = setup.load.key_share_percent.value()
-    return Settings(
-        backfill,
-        load,
-        memory,
-        ColdSize(setup.cold.cpu_millis, setup.cold.memory_bytes),
-        _curves_of(setup.curves.mode),
-    )
-
-
-def _split(settings: PoolSettings) raises -> Tuple[PoolConfig, MemoryPercent]:
-    """The pool as the registry books it, and the share of each host's memory
-    the engine books: the registry books each host's whole memory, and the
-    engine is given the pool's percent."""
-    var config = pool_config_of(settings)
-    var percent = MemoryPercent.clamped(UInt32(config.memory_percent().get()))
-    return (config^.booking_whole_memory(), percent)
 
 
 struct Rig(Movable):
@@ -431,30 +316,14 @@ def rig_over(
     over the job tables `jobs` (over `store`, which `store_clock` stamps) and
     the server's clock `clock`: a second server over the tables of the first
     has its own registry and placer, and no host that said hello to the first."""
-    var setup = config.agents.copy()
-    var first = _split(setup.pool)
-    var later = List[PoolConfig]()
-    for more in setup.more:
-        later.append(_split(more)[0].copy())
-    var placer = SchedPlacer[ManualClock](settings_of(setup, first[1]), clock.copy())
-    placer = placer^.with_cold_memory_on(_cold_memory_on(setup))
-    placer = placer^.with_cold_cpu_on(_cold_cpu_on(setup))
-    placer = placer^.with_curve_settings(CurveSettings())
-    var registry = Registry[Placer, SequentialSessions, ManualClock].with_pools(
-        first[0].copy(), later^, clock.copy(), SequentialSessions(), placer.copy()
+    var agents = assemble[Under, RandomIds, SequentialSessions, ManualClock](
+        config.agents,
+        jobs.copy(),
+        clock.copy(),
+        SequentialSessions(),
+        providers,
+        PassMetrics(),
+        LogSink.capturing(),
+        PlaceLog.capturing(),
     )
-    var order = static_then(registry.pool_id())
-    if providers:
-        order = providers.value().copy()
-    var limits = JobLimits.of(setup.job_limits).with_orphan_after(setup.backfill.max_job_wall_ms * 1_000_000)
-    var server = PassServer[Under, RandomIds, Placer, SequentialSessions, ManualClock](
-        jobs.copy(), registry^, clock.copy(), limits, LogSink.capturing()
-    )
-    # The start says the share of each host's memory the engine books, as `assemble_placed` does.
-    var share = List[LogField]()
-    share.append(LogField(String("memory_schedulable_percent"), String(first[1].get())))
-    server.log.say_fields(
-        LogLevel.Info, "the placement engine books this share of the memory each host reports", share
-    )
-    var agents = Placing(server^, placer, order^, setup.load.cpu_slack, PlaceLog.capturing())
     return Rig(agents^, clock^, jobs^, store^, store_clock^)

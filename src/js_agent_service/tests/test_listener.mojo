@@ -48,6 +48,10 @@
 #     ends the accept thread;
 #   * a head the parser refuses is answered with its status and a chunked
 #     body 411, over the wire with `Connection: close`;
+#   * a listener serves any `Routes`: routes of the test's own answer `GET
+#     /healthz` 200 to a client with no certificate, and on another path
+#     echo the certificate's host and the query string the listener handed
+#     them;
 #   * a body shorter than its length closes the connection, unanswered, at a
 #     read timeout of 0; every timeout at its largest still serves.
 #
@@ -89,19 +93,20 @@ from js_agent_core.transport import HttpTransport
 from js_agent_core.verdict import Note
 from js_agent_service.listener import AgentListener, answer_text, head_refusal, method_name
 from js_agent_service.refused import Reply
-from js_agent_service.routes import AgentRoutes, HEARTBEAT_PATH, HELLO_PATH
+from js_agent_service.routes import AgentRoutes, HEARTBEAT_PATH, HELLO_PATH, Request, Routes
 from js_config.config import HelloLimit, Limits
 from js_registry import SequentialSessions
 from js_registry.testing import Fixture, TestPlacer, fixture, hello, host
 from js_server.drain import Drain
 from js_server.testing import HostCa, shapes
 from js_types import HostState
+from js_types.ids import HostId
 from js_wire import DISPATCH_PATH
 from http_core.codec import HeadersParseOutcome, ParseLimits, parse_request_head
 from http_core.codec.types import HttpMethod
 
-comptime _Routes = AgentRoutes[TestPlacer, SequentialSessions, ManualClock]
-comptime _Listener = AgentListener[TestPlacer, SequentialSessions, ManualClock]
+comptime _Agents = AgentRoutes[TestPlacer, SequentialSessions, ManualClock]
+comptime _Listener = AgentListener[_Agents, ManualClock]
 comptime _Agent = Session[HttpTransport, FixedJitter, ManualClock]
 comptime _Tls = ClientTlsConnector[KernelTcpConnector]
 comptime _Rt = BlockingRuntime[NoopSink]
@@ -154,7 +159,7 @@ def _start_with(certs: _Certs, fx: Fixture, drain: Drain, limits: Limits) raises
     """A listener of the fixture's registry on loopback, serving komira's
     `localhost` certificate."""
     return _Listener.start(
-        _Routes(fx.registry, HelloLimit(60, 1000), fx.clock.copy()),
+        _Agents(fx.registry, HelloLimit(60, 1000), fx.clock.copy()),
         drain,
         limits,
         fx.clock.copy(),
@@ -185,7 +190,7 @@ def _agent_of(certs: _Certs, listener: _Listener, name: String, says: String) ra
     return _Agent(hello(says), transport^, FixedJitter(0), ManualClock(start_ns=UInt64(1) << 50))
 
 
-def _finish(mut listener: _Listener, drain: Drain) raises:
+def _finish[R: Routes](mut listener: AgentListener[R, ManualClock], drain: Drain) raises:
     """Stops the listener and cuts what still runs, as the server's drain
     does, waiting for every connection to give its place back."""
     drain.begin()
@@ -731,6 +736,102 @@ def test_a_stop_while_every_place_is_taken_ends_the_accept_thread() raises:
     assert_equal(drain.running(), 0, "the closed connection gave its place back")
 
 
+struct _OwnRoutes(Routes):
+    """Routes of the test's own: `GET /healthz` is 200 `ok` to anyone; any
+    other path answers the certificate's host (`none` without one), the path
+    and the query string it was handed."""
+
+    def __init__(out self):
+        pass
+
+    def serve(self, request: Request, host: Optional[HostId]) -> Reply:
+        if request.method == "GET" and request.path == "/healthz":
+            return Reply(200, String(), String("ok"))
+        if request.path == "/authorization":
+            return Reply(200, String(), "[" + request.authorization + "]")
+        var who = String("none")
+        if host:
+            who = String(host.value().as_str())
+        return Reply(200, String(), who + " " + request.path + " ?" + request.query)
+
+
+def test_a_listener_without_a_client_ca_hands_the_routes_the_authorization_header() raises:
+    """A listener started with no client CA asks for no certificate: a client
+    without one is served, and the routes are handed the request's
+    `Authorization` value (empty when it sends none)."""
+    var drain = Drain()
+    var listener = AgentListener[_OwnRoutes, ManualClock].start(
+        _OwnRoutes(),
+        drain,
+        Limits.default(),
+        ManualClock(),
+        inet_loopback_be(),
+        UInt16(0),
+        _text(String(TLS) + "leaf_cert.pem"),
+        _text(String(TLS) + "leaf_key.pem"),
+        None,
+    )
+    var url = "https://localhost:" + String(listener.port()) + "/authorization"
+    var tls = _Tls(KernelTcpConnector.new(), TlsTrust.from_pem_file(String(TLS) + "root_ca.pem"), Optional[ClientIdentity]())
+    var client = HttpClient[_Tls](config=HttpClientConfig.defaults(), connector=tls^)
+    var rt = _Rt.new(NoopSink(_placeholder=UInt8(0)))
+    ref reactor = rt.reactor()
+    var headers = HeaderMap()
+    headers.append(String("Authorization"), String("Bearer t0k"))
+    var given = client.send_buffered[_Rt](build_get_request(Url.parse(url), headers^), reactor)
+    assert_equal(String(unsafe_from_utf8=Span(given.body.bytes_ref())), "[Bearer t0k]")
+    var none = client.send_buffered[_Rt](build_get_request(Url.parse(url), HeaderMap()), reactor)
+    assert_equal(String(unsafe_from_utf8=Span(none.body.bytes_ref())), "[]")
+    _ = client^
+    _ = rt^
+    _finish(listener, drain)
+
+
+def test_a_listener_serves_any_routes_with_the_certificates_host_and_the_query() raises:
+    """Routes that are not the agent's are served over the same TLS listener:
+    `/healthz` is 200 `ok` with no certificate, and another path is handed the
+    host the certificate names (`farm-1`, none without one) and the query
+    string, with the path holding nothing of it."""
+    var certs = _Certs.issue()
+    var drain = Drain()
+    var listener = AgentListener[_OwnRoutes, ManualClock].start(
+        _OwnRoutes(),
+        drain,
+        Limits.default(),
+        ManualClock(),
+        inet_loopback_be(),
+        UInt16(0),
+        _text(String(TLS) + "leaf_cert.pem"),
+        _text(String(TLS) + "leaf_key.pem"),
+        certs.ca(),
+    )
+    var base = "https://localhost:" + String(listener.port())
+    var trust = TlsTrust.from_pem_file(String(TLS) + "root_ca.pem")
+    var bare_tls = _Tls(KernelTcpConnector.new(), trust^, Optional[ClientIdentity]())
+    var bare = HttpClient[_Tls](config=HttpClientConfig.defaults(), connector=bare_tls^)
+    var certified_tls = _Tls(
+        KernelTcpConnector.new(),
+        TlsTrust.from_pem_file(String(TLS) + "root_ca.pem"),
+        Optional[ClientIdentity](ClientIdentity(certs.cert("farm_1"), certs.key("farm_1"))),
+    )
+    var certified = HttpClient[_Tls](config=HttpClientConfig.defaults(), connector=certified_tls^)
+    var rt = _Rt.new(NoopSink(_placeholder=UInt8(0)))
+    ref reactor = rt.reactor()
+    var health = bare.send_buffered[_Rt](build_get_request(Url.parse(base + "/healthz"), HeaderMap()), reactor)
+    assert_equal(Int(health.status), 200)
+    assert_equal(String(unsafe_from_utf8=Span(health.body.bytes_ref())), "ok")
+    var without = bare.send_buffered[_Rt](build_get_request(Url.parse(base + "/who?a=1&b=2"), HeaderMap()), reactor)
+    assert_equal(String(unsafe_from_utf8=Span(without.body.bytes_ref())), "none /who ?a=1&b=2")
+    var named = certified.send_buffered[_Rt](build_get_request(Url.parse(base + "/who?a=1&b=2"), HeaderMap()), reactor)
+    assert_equal(String(unsafe_from_utf8=Span(named.body.bytes_ref())), "farm-1 /who ?a=1&b=2")
+    var plain = certified.send_buffered[_Rt](build_get_request(Url.parse(base + "/who"), HeaderMap()), reactor)
+    assert_equal(String(unsafe_from_utf8=Span(plain.body.bytes_ref())), "farm-1 /who ?")
+    _ = bare^
+    _ = certified^
+    _ = rt^
+    _finish(listener, drain)
+
+
 def _head(text: String) -> HeadersParseOutcome:
     var bytes = List[UInt8]()
     for b in text.as_bytes():
@@ -748,8 +849,10 @@ def test_a_head_the_listener_does_not_serve() raises:
 
 
 def test_the_answer_text() raises:
-    """An answer with a body names its type and length; a 405 says what it
-    allows; a closing one says so; an unknown method is named `OTHER`."""
+    """An answer with a body names its type (JSON, unless its headers name
+    one) and length; a 405 says what it allows, unless its headers already do
+    (first or after another); a closing one says so; an unknown method is
+    named `OTHER`."""
     var json = answer_text(Reply(200, "Pragma: no-cache\r\n", "{}"), False)
     assert_equal(
         json,
@@ -758,6 +861,18 @@ def test_the_answer_text() raises:
     assert_equal(
         answer_text(Reply.empty(405), True),
         "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nAllow: POST\r\nConnection: close\r\n\r\n",
+    )
+    assert_equal(
+        answer_text(Reply(200, "Content-Type: text/plain\r\n", "ok"), False),
+        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Type: text/plain\r\n\r\nok",
+    )
+    assert_equal(
+        answer_text(Reply(405, "Allow: GET\r\n", String()), False),
+        "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nAllow: GET\r\n\r\n",
+    )
+    assert_equal(
+        answer_text(Reply(405, "Pragma: no-cache\r\nAllow: GET\r\n", String()), False),
+        "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nPragma: no-cache\r\nAllow: GET\r\n\r\n",
     )
     var reasons: List[Int] = [400, 401, 403, 404, 409, 411, 413, 414, 429, 431, 501, 503, 505, 599]
     var texts: List[String] = [
@@ -802,6 +917,8 @@ def main() raises:
     test_a_body_not_read_within_the_read_timeout_closes_the_connection_unanswered()
     test_limits_too_long_for_the_clock_end_at_its_last_instant()
     test_the_first_connection_after_the_drain_began_closes_the_listener()
+    test_a_listener_serves_any_routes_with_the_certificates_host_and_the_query()
+    test_a_listener_without_a_client_ca_hands_the_routes_the_authorization_header()
     test_a_head_the_listener_does_not_serve()
     test_the_answer_text()
     print("test_listener: PASS")
