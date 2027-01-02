@@ -192,6 +192,23 @@ build, it would take hours, so their nextest runs leave the parts out (`.config/
 and the farm's Buck2 test runs them. A pull request that touches neither the placer, `js-sizing` nor this crate takes the test's result from the
 farm's cache.
 
+**Where a pass's time goes.** Built with the `test-support` feature, the placer counts and times the phases of each
+pass on its thread (`js_sched_placer::pass_work`), and each part prints, after its report, what its loop's steps and
+the phases of its passes took, before its opening (the passes learn) and from it (the passes place), with a digest of
+every placement the passes made (`placements: N by the passes, digest …`), which a change to the pass's cost leaves as
+it was. A pass's time was the class curves it made again: every job made its classes' curves anew at every walk, and
+every job of a class read the same answer again (in the incident, 4,186,168 class curves made and 7,426,268 curve
+readings from the opening; `walk.size.shaped` 435 s and `walk.begin_curve` 246 s of the passes' 1,099 s on the farm).
+A walk now reads the jobs of one set of keys at one age once, and keeps from one walk to the next the curves the last
+walk read, read again while the class's profiles are as they were (each put to the classes stamps them anew) and its
+runs weigh as they did, and read by the new weights when only those moved (`ClassCurve::weighed`); a held-out run is
+scored against the remaining maxima alone (`RemainingMax`). Run together on the farm, the parts' actions took, on the
+instrumented placer before that change and after it: the evening 196 and 115 s, the night 473 and 248 s, the
+cancelled coverage compiles 205 and 114 s, the engine compiles 193 and 93 s, the incident 1,581 and 792 s, with the
+same placements (106,130 class curves made and 1,215,054 read again by new weights in the incident's window, and the
+passes' 455 s). The farm's times move with its load: the incident alone took 1,154 s on another run after the
+change, under half the farm's limit on an action still.
+
 **Sampled, and how.** A whole day did not fit that time: replayed whole and optimised, the first 23.5 hours of the
 recorded day took 15 minutes, with its busiest hours still to come.
 So the gate measures two parts of the recorded day, each opening where the farm had next to no run waiting, so that a
